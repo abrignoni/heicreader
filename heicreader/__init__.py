@@ -52,6 +52,12 @@ class Decoded(NamedTuple):
     pixels: bytes    # row by row, no padding
 
 
+class ReadablePart(NamedTuple):
+    image: Decoded   # "RGBA" when a tile is missing
+    tiles: int       # how many tiles the picture has
+    read: int        # how many of them could be read
+
+
 def binary_path() -> Path | None:
     """The helper inside this package, or None when the platform has none.
 
@@ -210,6 +216,18 @@ def to_pil(source: Source, timeout: float = DEFAULT_TIMEOUT):
     from PIL import Image  # pylint: disable=import-outside-toplevel
     decoded = decode(source, timeout)
     return Image.frombytes(decoded.mode, (decoded.width, decoded.height), decoded.pixels)
+
+
+def readable_part(source: Source, timeout: float = DEFAULT_TIMEOUT) -> ReadablePart:
+    """What can be read of a damaged picture, for a file that decode() refuses.
+
+    Only for pictures stored in tiles, the way phones store photos: the tiles that are whole
+    are decoded, the others are fully transparent. Transparency the picture itself has is
+    left out. Raises when nothing can be read. It cannot find damage the system decoder does
+    not report, so a tile that was read can still be wrong.
+    """
+    answer, body = _helper.request("readable", _data(source), timeout)
+    return ReadablePart(Decoded(answer["mode"], answer["w"], answer["h"], body), answer["tiles"], answer["read"])
 
 
 def raw_exif(source: Source, timeout: float = DEFAULT_TIMEOUT) -> bytes | None:
