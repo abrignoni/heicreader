@@ -82,6 +82,39 @@ def available(timeout: float = 30.0) -> bool:
     return True
 
 
+# What gives a computer an HEVC decoder. The error of a failed decode says the same in short.
+_INSTALL = {
+    "win32": ("HEIF Image Extension, free in the Microsoft Store: "
+              "https://apps.microsoft.com/detail/9pmmsr1cgpwg",
+              "HEVC Video Extensions, needed as well, $0.99 there in the United States: "
+              "https://apps.microsoft.com/detail/9nmzlz57r3t7"),
+    "linux": ("Ubuntu 24.04 or newer, Debian 13: sudo apt install libheif1 libheif-plugin-libde265",
+              "Ubuntu 22.04, Debian 12: sudo apt install libheif1",
+              "Fedora: add RPM Fusion free, then sudo dnf install libheif-freeworld"),
+}
+
+
+def what_to_install(timeout: float = 30.0) -> list[str]:
+    """What this computer needs before it can decode, or nothing when it can.
+
+    On Windows every line is needed. On Linux there is one line for each distribution.
+    Nothing is returned either when the check itself fails or takes longer than timeout, so a
+    line always means that there is no decoder. It uses a helper of its own, so it can run in
+    a thread beside other calls.
+    """
+    helper = _Helper()
+    try:
+        helper.request("probe", b"", timeout)
+    except Unavailable as ex:
+        started = helper._proc is not None  # pylint: disable=protected-access
+        return list(_INSTALL[sys.platform]) if started and sys.platform in _INSTALL else [str(ex)]
+    except HeicReaderError:
+        pass
+    finally:
+        helper.close()
+    return []
+
+
 def _environment() -> dict[str, str]:
     """The environment for the helper.
 
