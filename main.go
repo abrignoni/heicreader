@@ -6,10 +6,11 @@
 //	heicreader probe               says whether this computer can decode HEVC
 //	heicreader serve               the protocol the Python package speaks, on stdin/stdout
 //
-// serve reads one request at a time: a JSON line {"op": "decode"|"probe"|"version",
-// "len": N} followed by N bytes of file data. It answers with a JSON line
+// serve reads one request at a time: a JSON line {"op": "decode"|"readable"|"probe"|
+// "version", "len": N} followed by N bytes of file data. It answers with a JSON line
 // {"ok": true|false, "error": "...", "unavailable": true, "w": W, "h": H,
-// "mode": "RGB"|"RGBA", "len": M} followed by M bytes: 8-bit pixels, row by row, for decode.
+// "mode": "RGB"|"RGBA", "len": M} followed by M bytes: 8-bit pixels, row by row, for decode and
+// readable, which reads what it can of a damaged picture and adds "tiles" and "read".
 // "unavailable" means the computer has no HEVC decoder, so the file is not the reason.
 // A decode applies the file's clean aperture, rotation and mirroring.
 package main
@@ -115,6 +116,8 @@ type response struct {
 	W           int    `json:"w,omitempty"`
 	H           int    `json:"h,omitempty"`
 	Mode        string `json:"mode,omitempty"`
+	Tiles       int    `json:"tiles,omitempty"`
+	Read        int    `json:"read,omitempty"`
 	Len         int    `json:"len"`
 }
 
@@ -171,6 +174,13 @@ func handle(op string, data []byte) (response, []byte) {
 		}
 		mode, body := pixels(img)
 		return response{OK: true, W: img.Bounds().Dx(), H: img.Bounds().Dy(), Mode: mode}, body
+	case "readable":
+		p, err := readablePart(data)
+		if err != nil {
+			return failed(err), nil
+		}
+		mode, body := pixels(p.img)
+		return response{OK: true, W: p.img.Rect.Dx(), H: p.img.Rect.Dy(), Mode: mode, Tiles: p.tiles, Read: p.read}, body
 	case "probe":
 		if err := probe(); err != nil {
 			return failed(err), nil

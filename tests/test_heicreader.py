@@ -25,7 +25,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 import heicreader  # noqa: E402  pylint: disable=wrong-import-position
-from turned import ask_for, crop, mirror, rotate  # noqa: E402  pylint: disable=wrong-import-position
+from turned import ask_for, crop, mirror, rotate, tile_places  # noqa: E402  pylint: disable=wrong-import-position
 
 DATA = ROOT / "tests" / "data"
 
@@ -175,6 +175,62 @@ class HelperTests(unittest.TestCase):
                 heicreader.decode(bad)
             self.assertNotIsInstance(caught.exception, heicreader.Unavailable)
         self.assertEqual(heicreader.decode(DATA / "plain.heic").width, 200)
+
+    def _read_tiles(self, part, whole, turned=False):
+        """Which of the 6 tiles are there, each checked to be all there and right, or all empty."""
+        image, there = part.image, set()
+        self.assertEqual((image.width, image.height), (700, 1100) if turned else (1100, 700))
+        size = len(image.mode)
+        for y in range(0, 700, 7):
+            for x in range(0, 1100, 11):
+                at = ((1099 - x) * 700 + y if turned else y * 1100 + x) * size
+                pixel = image.pixels[at:at + size]
+                if size == 3 or pixel[3]:
+                    self.assertEqual(pixel[:3] + pixel[3:], whole.pixels[(y * 1100 + x) * 3:][:3] + b"\xff" * (size - 3))
+                    there.add(y // 512 * 3 + x // 512)
+                else:
+                    self.assertEqual(pixel, bytes(4))
+        gone = sum(1 for at in range(3, len(image.pixels), 4) if not image.pixels[at]) if size == 4 else 0
+        areas = [w * h for h in (512, 188) for w in (512, 512, 76)]
+        self.assertEqual(gone, sum(area for i, area in enumerate(areas) if i not in there))
+        self.assertEqual((part.tiles, part.read), (6, len(there)))
+        return there
+
+    def test_the_readable_part_of_a_damaged_picture(self):
+        data = (DATA / "grid_alpha.heic").read_bytes()
+        places = tile_places(data)
+        self.assertEqual(len(places), 6)
+        whole = heicreader.readable_part(data)
+        self.assertEqual((whole.tiles, whole.read, whole.image.mode), (6, 6, "RGB"))
+        whole = whole.image
+        for lost in ({4}, {0}, {1, 2, 5}):
+            bad = bytearray(data)
+            for i in lost:
+                at, size = places[i]
+                bad[at + size // 2:at + size] = bytes(size - size // 2)
+            with self.subTest(lost=lost):
+                self.assertEqual(self._read_tiles(heicreader.readable_part(bad), whole), set(range(6)) - lost)
+                turned = heicreader.readable_part(ask_for(bytes(bad), rotate(1)))
+                self.assertEqual(self._read_tiles(turned, whole, turned=True), set(range(6)) - lost)
+        for i in range(6):
+            cut = places[i][0] + places[i][1] - 1
+            left = {j for j, (at, size) in enumerate(places) if at + size <= cut}
+            with self.subTest(cut=cut):
+                with self.assertRaises(heicreader.HeicReaderError):
+                    heicreader.decode(data[:cut])
+                if left:
+                    self.assertEqual(self._read_tiles(heicreader.readable_part(data[:cut]), whole), left)
+                else:
+                    with self.assertRaises(heicreader.HeicReaderError) as caught:
+                        heicreader.readable_part(data[:cut])
+                    self.assertIn("no part of the picture", str(caught.exception))
+
+    def test_there_is_no_readable_part_of_a_picture_in_one_piece(self):
+        data = (DATA / "plain.heic").read_bytes()
+        for bad in (data, data[:-10], data[:200], b"", b"not an image at all"):
+            with self.assertRaises(heicreader.HeicReaderError) as caught:
+                heicreader.readable_part(bad)
+            self.assertNotIsInstance(caught.exception, heicreader.Unavailable)
 
     def test_a_fully_transparent_picture_is_not_called_damaged(self):
         try:
