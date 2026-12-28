@@ -32,6 +32,7 @@ import heicreader
 image = heicreader.to_pil("IMG_0001.HEIC")       # a Pillow image (Pillow must be installed)
 decoded = heicreader.decode(path_or_bytes)       # mode ("RGB" or "RGBA"), width, height, pixels
 exif = heicreader.raw_exif(path_or_bytes)        # the Exif block as stored, or None
+part = heicreader.readable_part(path_or_bytes)   # what is left of a damaged picture, see below
 heicreader.available()                           # whether this computer can decode HEVC
 ```
 
@@ -111,6 +112,12 @@ The same on 54 real pictures from public test images, on macOS only:
 A few more copies came back unchanged, because the damaged bytes were not part of the picture.
 So a picture that looks broken may come from a damaged file, and on Linux nothing else will
 say so. Go back to the original file when a picture matters.
+
+`readable_part` is for a file that `decode` refuses. Phones store a photo in tiles, and it returns
+the tiles that can still be read, in their places. The others are fully transparent. `part.tiles`
+is how many there are, `part.read` how many could be read. A picture in one piece has no such
+parts, so it raises. It finds the tiles that are missing, end too early, or are refused by the
+computer's decoder. Damage the decoder does not report stays unseen here too.
 
 ## Building
 

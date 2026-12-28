@@ -27,6 +27,30 @@ def mirror(axis):
     return b"imir", bytes([axis])
 
 
+def tile_places(data):
+    """(offset, length) of each tile of a picture stored in tiles, row by row.
+
+    Made for the files in tests/data, like ask_for.
+    """
+    start, size = next((at, size) for kind, at, size in _boxes(data, 0, len(data)) if kind == b"meta")
+    where = {kind: (at, size) for kind, at, size in _boxes(data, start + 12, start + size)}
+    primary, = struct.unpack_from(">H", data, where[b"pitm"][0] + 12)
+    at, size = where[b"iref"]
+    tiles = next(struct.unpack_from(">%dH" % count, data, ref + 12)
+                 for kind, ref, _size in _boxes(data, at + 12, at + size)
+                 for source, count in [struct.unpack_from(">HH", data, ref + 8)]
+                 if kind == b"dimg" and source == primary)
+    at = where[b"iloc"][0]
+    assert data[at + 8] == 1 and data[at + 12:at + 14] == b"\x44\x00", data[at + 8:at + 14]
+    count, = struct.unpack_from(">H", data, at + 14)
+    places = {}
+    for i in range(count):  # each entry: item, method, reference, one extent, offset, length
+        item, _method, _reference, extents, offset, length = struct.unpack_from(">HHHHII", data, at + 16 + i * 16)
+        assert extents == 1
+        places[item] = offset, length
+    return [places[item] for item in tiles]
+
+
 def ask_for(data, *properties):
     """data with these properties, in this order, in place of the primary picture's own.
 
