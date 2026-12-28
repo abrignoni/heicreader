@@ -97,7 +97,7 @@ func systemPicture(data []byte, c container) (*image.NRGBA, error) {
 		return nil, err
 	}
 	if c.alpha != nil {
-		if err := addAlpha(img, c, turned); err != nil {
+		if err := addAlpha(img, c.alpha); err != nil {
 			return nil, err
 		}
 	}
@@ -116,16 +116,12 @@ func systemPicture(data []byte, c container) (*image.NRGBA, error) {
 	return img, nil
 }
 
-// addAlpha reads the alpha picture and puts it in img.
-func addAlpha(img *image.NRGBA, c container, turned bool) error {
-	alpha, _, err := decodeWith(c.alpha)
+// addAlpha reads the alpha picture and puts it in img. It carries the same rotation and
+// mirroring as the picture it belongs to.
+func addAlpha(img *image.NRGBA, file []byte) error {
+	alpha, _, err := decodeWith(file)
 	if err != nil {
 		return fmt.Errorf("the transparency could not be read: %w", err)
-	}
-	if turned && !c.alphaOwn {
-		for _, t := range c.turns {
-			alpha = t.apply(alpha)
-		}
 	}
 	if alpha.Rect != img.Rect {
 		return errors.New("the transparency could not be read: it is not the size of the picture")

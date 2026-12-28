@@ -12,7 +12,6 @@ type container struct {
 	turns    []turn // the primary item's irot and imir, in the order the file lists them
 	hasAlpha bool   // an alpha picture is attached to the primary item
 	alpha    []byte // the file again, naming the alpha picture as its primary one
-	alphaOwn bool   // the alpha picture has an irot or imir of its own
 }
 
 type turn struct {
@@ -145,16 +144,15 @@ func readContainer(data []byte) (container, error) {
 		}
 	}
 	for _, from := range auxiliaries(find(parts, "iref"), primary) {
-		alpha, turned := false, false
+		alpha := false
 		for _, p := range assoc[from] {
 			if p < 1 || p > len(props) {
 				continue
 			}
 			alpha = alpha || props[p-1].typ == "auxC" && isAlpha(props[p-1].body)
-			turned = turned || props[p-1].typ == "irot" || props[p-1].typ == "imir"
 		}
 		if alpha && !c.hasAlpha {
-			c.hasAlpha, c.alphaOwn = true, turned
+			c.hasAlpha = true
 			if dropsAlpha {
 				// pitmBody is a slice of data, so their capacities say where it starts.
 				at := cap(data) - cap(pitmBody) + 4

@@ -30,12 +30,21 @@ def mirror(axis):
 def ask_for(data, *properties):
     """data with these properties, in this order, in place of the primary picture's own.
 
+    A picture that belongs to the primary one, such as its transparency, gets them too, which
+    is how Apple writes them.
     Made for the files in tests/data: 16-bit item ids, 4-byte offsets and lengths.
     """
     start, size = next((at, size) for kind, at, size in _boxes(data, 0, len(data)) if kind == b"meta")
     parts = list(_boxes(data, start + 12, start + size))
     where = {kind: (at, size) for kind, at, size in parts}
     primary, = struct.unpack_from(">H", data, where[b"pitm"][0] + 12)
+    changed = {primary}
+    if b"iref" in where:
+        iref_at, iref_size = where[b"iref"]
+        for kind, at, _size in _boxes(data, iref_at + 12, iref_at + iref_size):
+            item, _count, first = struct.unpack_from(">HHH", data, at + 8)
+            if kind == b"auxl" and first == primary:
+                changed.add(item)
 
     iprp_at, iprp_size = where[b"iprp"]
     inner = {kind: (at, size) for kind, at, size in _boxes(data, iprp_at + 8, iprp_at + iprp_size)}
@@ -53,7 +62,7 @@ def ask_for(data, *properties):
         item, count = struct.unpack_from(">HB", data, at)
         links = list(data[at + 3:at + 3 + count])
         at += 3 + count
-        if item == primary:
+        if item in changed:
             links = [link for link in links if link & 0x7F not in replaced] + added
         ipma += struct.pack(">HB", item, len(links)) + bytes(links)
     iprp = _box(b"iprp", ipco + _box(b"ipma", ipma))
