@@ -34,6 +34,7 @@ decoded = heicreader.decode(path_or_bytes)       # mode ("RGB" or "RGBA"), width
 exif = heicreader.raw_exif(path_or_bytes)        # the Exif block as stored, or None
 part = heicreader.readable_part(path_or_bytes)   # what is left of a damaged picture, see below
 heicreader.available()                           # whether this computer can decode HEVC
+heicreader.what_to_install()                     # what it needs when it cannot, line by line
 ```
 
 A decode applies the rotation, mirroring and crop the file asks for, so the image comes out

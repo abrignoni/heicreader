@@ -348,6 +348,22 @@ class NoHelperTests(unittest.TestCase):
                 os.environ["LD_LIBRARY_PATH_ORIG"] = "/own"
                 self.assertEqual(environment(), {"LD_LIBRARY_PATH": "/own"})
 
+    @unittest.skipUnless(HELPER, "no helper is built")
+    def test_what_to_install_speaks_only_when_there_is_no_decoder(self):
+        steps = heicreader.what_to_install()
+        self.assertEqual(bool(steps), not DECODER, steps)
+        if steps:
+            self.assertGreater(len(steps), 1)
+
+    def test_what_to_install_says_nothing_when_the_check_fails(self):
+        silent = [sys.executable, "-c", "import time; time.sleep(60)"]
+        with mock.patch.object(heicreader._Helper, "_command", return_value=silent):  # pylint: disable=protected-access
+            self.assertEqual(heicreader.what_to_install(timeout=0.5), [])
+
+    def test_what_to_install_without_a_helper_gives_the_reason(self):
+        with mock.patch.object(heicreader, "binary_path", return_value=None):
+            self.assertEqual(heicreader.what_to_install(), ["no heicreader helper is installed for this platform"])
+
     def test_no_binary_raises_unavailable(self):
         helper = heicreader._Helper()  # pylint: disable=protected-access
         with mock.patch.object(heicreader, "binary_path", return_value=None):
