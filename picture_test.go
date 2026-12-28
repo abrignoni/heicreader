@@ -6,6 +6,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"os"
 	"strings"
 	"testing"
 )
@@ -201,6 +202,28 @@ func TestAProfileIsAddedOnlyWhenTheMatrixAllowsIt(t *testing.T) {
 		}
 		if tail := append(append([]byte{}, data...), "tail"...); !bytes.Equal(withProfile(tail), tail) {
 			t.Errorf("%s: a file with data after its boxes was changed", name)
+		}
+	}
+}
+
+// A computer that runs out of memory half way must not make whole tiles look lost.
+func TestNoMemoryIsNotALostTile(t *testing.T) {
+	data, err := os.ReadFile("tests/data/grid_alpha.heic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for first := 1; first <= 3; first++ {
+		calls := 0
+		using(t, func([]byte) (*image.NRGBA, bool, error) {
+			if calls++; calls >= first {
+				return nil, true, errMemory
+			}
+			img := image.NewNRGBA(image.Rect(0, 0, 1100, 700))
+			img.Pix[0] = 1
+			return img, true, nil
+		})
+		if _, err := readablePart(data); !errors.Is(err, errMemory) {
+			t.Errorf("no memory from call %d on: %v", first, err)
 		}
 	}
 }

@@ -60,7 +60,11 @@ func readablePart(data []byte) (part, error) {
 		donor := t.tiles[whole[0]]
 		img, err := t.decode(donor, whole[:1])
 		if err == nil {
-			good := append([]int{whole[0]}, t.good(donor, whole[1:])...)
+			rest, err := t.good(donor, whole[1:])
+			if err != nil {
+				return part{}, err
+			}
+			good := append([]int{whole[0]}, rest...)
 			if len(good) > 1 {
 				if img, err = t.decode(donor, good); err != nil {
 					return part{}, err
@@ -85,19 +89,26 @@ func readablePart(data []byte) (part, error) {
 }
 
 // good returns the tiles of list that the decoder takes, by halving the list until every half
-// is either taken or a single tile.
-func (t *tiled) good(donor uint64, list []int) []int {
+// is either taken or a single tile. Without memory for the picture it says nothing about the tiles.
+func (t *tiled) good(donor uint64, list []int) ([]int, error) {
 	if len(list) == 0 {
-		return nil
+		return nil, nil
 	}
 	if _, err := t.decode(donor, list); err == nil {
-		return list
+		return list, nil
+	} else if errors.Is(err, errMemory) {
+		return nil, err
 	}
 	if len(list) == 1 {
-		return nil
+		return nil, nil
 	}
 	half := len(list) / 2
-	return append(append([]int{}, t.good(donor, list[:half])...), t.good(donor, list[half:])...)
+	first, err := t.good(donor, list[:half])
+	if err != nil {
+		return nil, err
+	}
+	second, err := t.good(donor, list[half:])
+	return append(append([]int{}, first...), second...), err
 }
 
 // decode decodes the picture with the tiles of list as they are and every other tile, and
