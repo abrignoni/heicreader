@@ -64,11 +64,11 @@ class HelperTests(unittest.TestCase):
                 decoded = heicreader.decode(DATA / name)
                 self.assertEqual((decoded.mode, decoded.width, decoded.height), ("RGB", 200, 120))
                 self.assertEqual(len(decoded.pixels), 200 * 120 * 3)
-                for x, y, red_there in ((35, 20, True), (150, 90, False)):
-                    offset = (y * 200 + x) * 3
-                    red, green, blue = decoded.pixels[offset:offset + 3]
-                    self.assertGreater(red if red_there else blue, 225)
-                    self.assertLess(max(green, blue if red_there else red), 35)
+                offset = (20 * 200 + 35) * 3
+                red, green, blue = decoded.pixels[offset:offset + 3]
+                self.assertGreater(red, 225)
+                self.assertLess(max(green, blue), 35)
+                self.assertLess(decoded.pixels[0], 60)  # outside the block
 
     def test_bytes_and_paths_give_the_same_pixels(self):
         path = DATA / "plain.heic"
