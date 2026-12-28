@@ -7,6 +7,7 @@ tests/data holds three synthetic images, made for these tests:
   grid_alpha.heic   1100x700, alpha stored as a grid of its own, the way macOS writes it:
                     opaque inside an ellipse, transparent outside, half transparent in
                     the first 40 columns (saved by sips)
+  ten_bit.heic      the same picture as plain.heic with 10 bits per colour (saved by Core Image)
   transparent.heic  200x120 and fully transparent, a real picture that decodes to nothing
 Build the helper first: python tools/build_wheels.py --local
 
@@ -58,13 +59,16 @@ class ThisComputerTests(unittest.TestCase):
 class HelperTests(unittest.TestCase):
 
     def test_a_plain_image_decodes_to_rgb_with_its_colours(self):
-        decoded = heicreader.decode(DATA / "plain.heic")
-        self.assertEqual((decoded.mode, decoded.width, decoded.height), ("RGB", 200, 120))
-        self.assertEqual(len(decoded.pixels), 200 * 120 * 3)
-        offset = (20 * 200 + 15) * 3
-        red, green, blue = decoded.pixels[offset:offset + 3]
-        self.assertGreater(red, 230)
-        self.assertLess(max(green, blue), 30)
+        for name in ("plain.heic", "ten_bit.heic"):
+            with self.subTest(name):
+                decoded = heicreader.decode(DATA / name)
+                self.assertEqual((decoded.mode, decoded.width, decoded.height), ("RGB", 200, 120))
+                self.assertEqual(len(decoded.pixels), 200 * 120 * 3)
+                for x, y, red_there in ((35, 20, True), (150, 90, False)):
+                    offset = (y * 200 + x) * 3
+                    red, green, blue = decoded.pixels[offset:offset + 3]
+                    self.assertGreater(red if red_there else blue, 225)
+                    self.assertLess(max(green, blue if red_there else red), 35)
 
     def test_bytes_and_paths_give_the_same_pixels(self):
         path = DATA / "plain.heic"

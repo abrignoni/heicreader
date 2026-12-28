@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
@@ -29,8 +30,10 @@ type vImageBuffer struct {
 }
 
 const (
-	alphaLast         = 3 // kCGImageAlphaLast: straight alpha after the colours
-	colorSpaceRGB     = 1 // kCGColorSpaceModelRGB
+	alphaLast         = 3       // kCGImageAlphaLast: straight alpha after the colours
+	colorSpaceRGB     = 1       // kCGColorSpaceModelRGB
+	alphaMask         = 0x1f    // kCGBitmapAlphaInfoMask
+	packed10Bit       = 0x32000 // kCGImagePixelFormatRGB101010 | kCGImageByteOrder32Little
 	vImageNoAllocate  = 512
 	vImageMemoryError = -21771
 	appleFrameworkDir = "/System/Library/Frameworks/"
@@ -45,6 +48,12 @@ var apple struct {
 	imageWidth      func(uintptr) uint
 	imageHeight     func(uintptr) uint
 	imageSpace      func(uintptr) uintptr
+	imageRowBytes   func(uintptr) uint
+	imageInfo       func(uintptr) uint32
+	imageProvider   func(uintptr) uintptr
+	providerData    func(uintptr) uintptr
+	dataBytes       func(uintptr) *byte
+	dataLength      func(uintptr) int
 	spaceModel      func(uintptr) int32
 	spaceNamed      func(uintptr) uintptr
 	initWithCGImage func(*vImageBuffer, *vImageFormat, uintptr, uintptr, uint32) int
@@ -76,6 +85,12 @@ var loadApple = sync.OnceValue(func() (err error) {
 	purego.RegisterLibFunc(&apple.imageWidth, cg, "CGImageGetWidth")
 	purego.RegisterLibFunc(&apple.imageHeight, cg, "CGImageGetHeight")
 	purego.RegisterLibFunc(&apple.imageSpace, cg, "CGImageGetColorSpace")
+	purego.RegisterLibFunc(&apple.imageRowBytes, cg, "CGImageGetBytesPerRow")
+	purego.RegisterLibFunc(&apple.imageInfo, cg, "CGImageGetBitmapInfo")
+	purego.RegisterLibFunc(&apple.imageProvider, cg, "CGImageGetDataProvider")
+	purego.RegisterLibFunc(&apple.providerData, cg, "CGDataProviderCopyData")
+	purego.RegisterLibFunc(&apple.dataBytes, cf, "CFDataGetBytePtr")
+	purego.RegisterLibFunc(&apple.dataLength, cf, "CFDataGetLength")
 	purego.RegisterLibFunc(&apple.spaceModel, cg, "CGColorSpaceGetModel")
 	purego.RegisterLibFunc(&apple.spaceNamed, cg, "CGColorSpaceCreateWithName")
 	purego.RegisterLibFunc(&apple.initWithCGImage, vi, "vImageBuffer_InitWithCGImage")
@@ -118,6 +133,9 @@ func systemDecode(data []byte) (*image.NRGBA, bool, error) {
 		return nil, false, err
 	}
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	if apple.imageInfo(cgImage)&^alphaMask == packed10Bit {
+		return img, false, unpack10Bit(cgImage, img)
+	}
 	format := vImageFormat{bitsPerComponent: 8, bitsPerPixel: 32, colorSpace: space, bitmapInfo: alphaLast}
 	var pin runtime.Pinner
 	pin.Pin(&img.Pix[0])
@@ -129,4 +147,37 @@ func systemDecode(data []byte) (*image.NRGBA, bool, error) {
 		return nil, false, fmt.Errorf("the system could not convert the picture (vImage error %d)", code)
 	}
 	return img, false, nil
+}
+
+// unpack10Bit reads the form ImageIO gives a picture with 10 bits per colour, which vImage
+// does not take: 32-bit numbers holding 2 unused bits, red, green and blue.
+func unpack10Bit(cgImage uintptr, img *image.NRGBA) error {
+	data := apple.providerData(apple.imageProvider(cgImage))
+	if data == 0 {
+		return errors.New("the system decoder returned no pixels")
+	}
+	defer apple.release(data)
+	w, h, rowBytes := img.Rect.Dx(), img.Rect.Dy(), int(apple.imageRowBytes(cgImage))
+	if rowBytes < w*4 || apple.dataLength(data) < rowBytes*(h-1)+w*4 {
+		return errors.New("the system decoder returned too few pixels")
+	}
+	src := unsafe.Slice(apple.dataBytes(data), rowBytes*(h-1)+w*4)
+	used := uint32(0)
+	for y := 0; y < h; y++ {
+		out := img.Pix[y*img.Stride:][:w*4]
+		for x := 0; x < w*4; x += 4 {
+			v := binary.LittleEndian.Uint32(src[y*rowBytes+x:])
+			used |= v
+			out[x], out[x+1], out[x+2], out[x+3] = to8(v>>20), to8(v>>10), to8(v), 255
+		}
+	}
+	if used == 0 {
+		clear(img.Pix) // the empty picture of a damaged file
+	}
+	return nil
+}
+
+// to8 rounds a 10-bit value to 8 bits.
+func to8(v uint32) byte {
+	return byte(((v&1023)*255 + 511) / 1023)
 }
