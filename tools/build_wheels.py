@@ -4,8 +4,8 @@
     python tools/build_wheels.py --local    this machine only -> heicreader/bin/, for tests
 
 The helper is pure Go (CGO_ENABLED=0), so every platform is cross-compiled from one
-machine and the Linux binary is static, which is why one Linux wheel carries both the
-manylinux and the musllinux tags. The wheels are py3-none: the package is pure Python
+machine. The Linux binary loads libheif through glibc. The wheel still carries the musllinux
+tags: on a system without glibc raw_exif works and decode raises Unavailable. The wheels are py3-none: the package is pure Python
 around a standalone executable, so one wheel serves every Python version. The macOS tag
 is read from the minimum OS version written into the built binary, not assumed.
 """
@@ -100,9 +100,9 @@ def metadata(ver: str, licence_files: list[str]) -> str:
         "Metadata-Version: 2.4",
         f"Name: {NAME}",
         f"Version: {ver}",
-        "Summary: Read HEIC and HEIF images with a bundled pure-Go decoder, no GPL or LGPL code",
+        "Summary: Read HEIC and HEIF images with the decoder of the operating system",
         "Author: Alexis Brignoni",
-        "License-Expression: MIT AND BSD-3-Clause",
+        "License-Expression: MIT AND BSD-3-Clause AND Apache-2.0",
         *[f"License-File: {name}" for name in licence_files],
         "Project-URL: Source, https://github.com/abrignoni/heicreader",
         "Requires-Python: >=3.9",
@@ -138,7 +138,8 @@ def pack_wheel(binary: Path, tag: str, ver: str, exe_name: str) -> Path:
 
     licences = licence_sources()
     with zipfile.ZipFile(path, "w") as zf:
-        add(zf, f"{NAME}/__init__.py", (PACKAGE / "__init__.py").read_bytes())
+        for module in sorted(PACKAGE.glob("*.py")):
+            add(zf, f"{NAME}/{module.name}", module.read_bytes())
         add(zf, f"{NAME}/bin/{exe_name}", binary.read_bytes(), executable=True)
         for name, source in licences:
             add(zf, f"{dist_info}/licenses/{name}", source.read_bytes())

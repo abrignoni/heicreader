@@ -13,9 +13,32 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest, windows-11-arm]
+        # expect: the answer this computer has to give, checked by the Python tests.
+        # apt: what of libheif is installed. ubuntu-22.04 has libheif 1.12, without plugins.
+        include:
+          - {os: macos-latest, expect: decoder}
+          - {os: macos-15-intel, expect: decoder}
+          - {os: ubuntu-24.04, expect: decoder, apt: libheif1 libheif-plugin-libde265}
+          - {os: ubuntu-24.04-arm, expect: decoder, apt: libheif1 libheif-plugin-libde265}
+          - {os: ubuntu-22.04, expect: decoder, apt: libheif1}
+          - {os: ubuntu-24.04, expect: none, apt: libheif1}
+          - {os: ubuntu-24.04, expect: none}
+          # The Windows 11 runner comes with the extensions, the Windows Server one without.
+          - {os: windows-latest, expect: none}
+          - {os: windows-11-arm, expect: decoder}
+    name: ${{ matrix.os }}, ${{ matrix.expect }}, ${{ matrix.apt || 'nothing installed' }}
     runs-on: ${{ matrix.os }}
     steps:
+      - name: libheif on Linux
+        if: runner.os == 'Linux'
+        env:
+          APT: ${{ matrix.apt }}
+        run: |
+          sudo apt-get update -q
+          sudo apt-get remove -y -q 'libheif*'
+          if [ -n "$APT" ]; then sudo apt-get install -y -q --no-install-recommends $APT; fi
+          dpkg -l 'libheif*' | grep ^ii || echo "no libheif"
+
       - uses: actions/checkout@v7
 
       # Go 1.26 builds for macOS 12 and newer; Go 1.27 raises that to macOS 13.
@@ -35,7 +58,29 @@ jobs:
       - name: Build the helper for this machine
         run: python tools/build_wheels.py --local
 
+      - name: What this computer can decode
+        shell: bash
+        run: heicreader/bin/heicreader probe || true
+
       - name: Python tests
+        env:
+          HEICREADER_EXPECT: ${{ matrix.expect }}
         run: |
           python -m pip install pillow
           python -W error::ResourceWarning -m unittest discover -s tests -v
+
+      # Alpine has no glibc: the helper does not start there, and Exif still reads.
+      - name: On a Linux without glibc
+        if: matrix.os == 'ubuntu-24.04' && matrix.expect == 'decoder'
+        run: |
+          docker run --rm -i -v "$PWD:/src:ro" -w /src python:3.12-alpine python -B - <<'PY'
+          import heicreader
+          try:
+              heicreader.decode("tests/data/plain.heic")
+          except heicreader.Unavailable as ex:
+              print(ex)
+          else:
+              raise SystemExit("decoded without glibc")
+          assert not heicreader.available()
+          assert heicreader.raw_exif("tests/data/orientation.heic")
+          PY

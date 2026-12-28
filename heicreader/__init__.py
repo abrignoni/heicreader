@@ -1,8 +1,10 @@
 """Read HEIC and HEIF images through the heicreader helper that ships in this package.
 
-The helper is a small Go program built on a pure-Go HEVC decoder, so nothing here is
-under the GPL or the LGPL. It is started once and kept running, so reading many images
-costs one process start, not one per image.
+The helper is a small Go program that asks the operating system to decode the picture:
+ImageIO on macOS, the Windows Imaging Component on Windows, and libheif on Linux when it is
+installed. It has no HEVC decoder of its own, so on a computer without one decode() raises
+Unavailable. It is started once and kept running, so reading many images costs one process
+start, not one per image.
 
     import heicreader
     image = heicreader.to_pil('IMG_0001.HEIC')          # a Pillow image, or raises
@@ -11,12 +13,13 @@ costs one process start, not one per image.
 
 A decode applies the file's clean aperture, rotation and mirroring, so the image comes
 out the way it is meant to be shown. raw_exif returns the Exif block as stored, Orientation
-tag included, without rewriting anything.
+tag included, without rewriting anything. It needs neither the helper nor a decoder.
 """
 
 from __future__ import annotations
 
 import atexit
+import errno
 import json
 import os
 import subprocess
@@ -25,7 +28,9 @@ import threading
 from pathlib import Path
 from typing import NamedTuple, Union
 
-__version__ = "0.1.0"
+from heicreader import _exif
+
+__version__ = "0.2.0"
 
 Source = Union[str, bytes, bytearray, memoryview, os.PathLike]
 
@@ -37,7 +42,7 @@ class HeicReaderError(Exception):
 
 
 class Unavailable(HeicReaderError):
-    """No helper binary is installed for this platform."""
+    """This computer cannot decode HEVC, so the file is not the reason."""
 
 
 class Decoded(NamedTuple):
@@ -58,8 +63,29 @@ def binary_path() -> Path | None:
     return path if path.is_file() else None
 
 
-def available() -> bool:
-    return binary_path() is not None
+def available(timeout: float = 30.0) -> bool:
+    """Whether this computer can decode HEVC. The helper tries it on a picture it carries."""
+    try:
+        _helper.request("probe", b"", timeout)
+    except HeicReaderError:
+        return False
+    return True
+
+
+def _environment() -> dict[str, str]:
+    """The environment for the helper.
+
+    A program frozen by PyInstaller on Linux points LD_LIBRARY_PATH at the libraries it
+    carries and keeps the original value in LD_LIBRARY_PATH_ORIG. The helper loads the
+    libheif of the system, which needs the libraries of the system.
+    """
+    env = dict(os.environ)
+    if getattr(sys, "frozen", False) and sys.platform.startswith("linux"):
+        original = env.pop("LD_LIBRARY_PATH_ORIG", None)
+        env.pop("LD_LIBRARY_PATH", None)
+        if original:
+            env["LD_LIBRARY_PATH"] = original
+    return env
 
 
 def _read_exact(stream, size: int) -> bytes:
@@ -92,9 +118,16 @@ class _Helper:
         if os.name == "nt":
             # A windowed program would otherwise flash a console for the helper.
             kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        self._proc = subprocess.Popen(
-            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, **kwargs)
+        try:
+            self._proc = subprocess.Popen(
+                command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, env=_environment(), **kwargs)
+        except OSError as ex:
+            reason = f"the heicreader helper did not start: {ex.strerror}"
+            if ex.errno in (errno.ENOMEM, errno.EAGAIN, errno.EMFILE, errno.ENFILE):
+                raise HeicReaderError(reason) from ex
+            # On a Linux without glibc, such as Alpine, this is "No such file or directory".
+            raise Unavailable(reason) from ex
 
     @staticmethod
     def _end(proc, kill: bool):
@@ -149,7 +182,8 @@ class _Helper:
             finally:
                 timer.cancel()
             if not answer.get("ok"):
-                raise HeicReaderError(answer.get("error") or "the helper refused the request")
+                kind = Unavailable if answer.get("unavailable") else HeicReaderError
+                raise kind(answer.get("error") or "the helper refused the request")
             return answer, body
 
 
@@ -179,9 +213,12 @@ def to_pil(source: Source, timeout: float = DEFAULT_TIMEOUT):
 
 
 def raw_exif(source: Source, timeout: float = DEFAULT_TIMEOUT) -> bytes | None:
-    """The Exif TIFF block as stored in the file, or None when it has none."""
-    _answer, body = _helper.request("exif", _data(source), timeout)
-    return body or None
+    """The Exif TIFF block as stored in the file, or None when it has none it can read.
+
+    timeout is kept for callers written for 0.1.0. Nothing here waits.
+    """
+    del timeout
+    return _exif.read(_data(source))
 
 
 def helper_version(timeout: float = 30.0) -> str:
