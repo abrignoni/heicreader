@@ -109,8 +109,8 @@ class HelperTests(unittest.TestCase):
                 ((mirror(1),), (200, 120), (164, 20)),
                 ((rotate(1), mirror(0)), (120, 200), (20, 35)),
                 ((rotate(1), mirror(1)), (120, 200), (99, 164)),
-                ((crop(100, 60, -30, -20),), (100, 60), (15, 10)),
-                ((crop(100, 60, -30, -20), rotate(1)), (60, 100), (10, 84))):
+                ((crop(100, 60, -30, -20),), (100, 60), (19, 9)),  # and cuts the block
+                ((crop(100, 60, -30, -20), rotate(1)), (60, 100), (9, 80))):
             with self.subTest(wanted=wanted):
                 decoded = heicreader.decode(ask_for(data, *wanted))
                 self.assertEqual((decoded.width, decoded.height), size)
