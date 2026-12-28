@@ -45,6 +45,10 @@ class Unavailable(HeicReaderError):
     """This computer cannot decode HEVC, so the file is not the reason."""
 
 
+class CutShort(HeicReaderError):
+    """The file ends before the data it names. True of the file on every computer."""
+
+
 class Decoded(NamedTuple):
     mode: str        # "RGB" or "RGBA", 8 bits per sample
     width: int
@@ -188,7 +192,8 @@ class _Helper:
             finally:
                 timer.cancel()
             if not answer.get("ok"):
-                kind = Unavailable if answer.get("unavailable") else HeicReaderError
+                kind = (Unavailable if answer.get("unavailable")
+                        else CutShort if answer.get("cut") else HeicReaderError)
                 raise kind(answer.get("error") or "the helper refused the request")
             return answer, body
 

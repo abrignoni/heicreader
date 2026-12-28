@@ -12,6 +12,7 @@
 // "mode": "RGB"|"RGBA", "len": M} followed by M bytes: 8-bit pixels, row by row, for decode and
 // readable, which reads what it can of a damaged picture and adds "tiles" and "read".
 // "unavailable" means the computer has no HEVC decoder, so the file is not the reason.
+// "cut" means the file ends before the data its item list names.
 // A decode applies the file's clean aperture, rotation and mirroring.
 package main
 
@@ -113,6 +114,7 @@ type response struct {
 	OK          bool   `json:"ok"`
 	Error       string `json:"error,omitempty"`
 	Unavailable bool   `json:"unavailable,omitempty"`
+	Cut         bool   `json:"cut,omitempty"`
 	W           int    `json:"w,omitempty"`
 	H           int    `json:"h,omitempty"`
 	Mode        string `json:"mode,omitempty"`
@@ -160,7 +162,7 @@ func serve(stdin io.Reader, stdout io.Writer) error {
 
 func failed(err error) response {
 	var none *noDecoderError
-	return response{Error: err.Error(), Unavailable: errors.As(err, &none)}
+	return response{Error: err.Error(), Unavailable: errors.As(err, &none), Cut: errors.Is(err, errCut)}
 }
 
 func handle(op string, data []byte) (response, []byte) {

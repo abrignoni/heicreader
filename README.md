@@ -90,9 +90,9 @@ Ubuntu each time this repository changes. Windows on x64 has not been tested wit
 
 ## Damaged files
 
-A file that ends too early is refused on every system. When bytes inside the picture data have
-changed, the computer's decoder decides, and it can return a picture that is partly wrong with
-no error. Measured by changing 1 to 512 bytes at a time in five made-up pictures of 500x400 to
+A file that ends too early is refused on every system, with `heicreader.CutShort`. When
+bytes inside the picture data have changed, the computer's decoder decides, and it can return a
+picture that is partly wrong with no error. Measured by changing 1 to 512 bytes at a time in five made-up pictures of 500x400 to
 4032x3024, two of them stored in tiles, the way iPhones store photos:
 
 | Decoder | Damaged copies returned as a picture, with no error | How much of that picture was still right |
