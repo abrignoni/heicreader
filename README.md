@@ -10,8 +10,16 @@ its own (HEVC is the compression inside a HEIC). The helper asks the computer to
 | --- | --- | --- |
 | macOS | ImageIO | Nothing |
 | Windows | Windows Imaging Component | HEIF Image Extensions and HEVC Video Extensions, from the Microsoft Store |
-| Linux with glibc | `libheif.so.1` | libheif 1.x with its HEVC plugin. On Debian and Ubuntu: `libheif1` and `libheif-plugin-libde265` |
+| Linux with glibc | `libheif.so.1` | libheif 1.x with its HEVC plugin, see below |
 | Linux with musl, such as Alpine | Nothing | It cannot decode there |
+
+The packages for Linux, each tried in a container of that system:
+
+| System | Command |
+| --- | --- |
+| Ubuntu 24.04 and 26.04, Debian 13 | `sudo apt install libheif1 libheif-plugin-libde265` |
+| Ubuntu 22.04, Debian 12 | `sudo apt install libheif1` |
+| Fedora 43 and 44 | `sudo dnf install libheif-freeworld`, after adding [RPM Fusion free](https://rpmfusion.org/Configuration) |
 
 The licence texts of what is built into the helper are in
 [LICENSES](LICENSES/THIRD-PARTY-NOTICES.md).
