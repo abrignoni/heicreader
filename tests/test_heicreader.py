@@ -134,6 +134,16 @@ class HelperTests(unittest.TestCase):
             new = after.pixels[((1099 - x) * 700 + y) * 4 + 3]
             self.assertLessEqual(abs(old - new), 3, (x, y))
 
+    def test_colours_are_the_ones_the_file_stores(self):
+        for name, wanted in (("plain", {(100, 60): (127, 127, 90), (35, 20): (254, 0, 0)}),
+                             ("grid_alpha", {(550, 350): (127, 127, 127), (10, 350): (2, 127, 51)}),
+                             ("ten_bit", {(35, 20): (255, 0, 0)})):
+            decoded = heicreader.decode(DATA / f"{name}.heic")
+            for (x, y), colour in wanted.items():
+                at = (y * decoded.width + x) * len(decoded.mode)
+                got = tuple(decoded.pixels[at:at + 3])
+                self.assertLessEqual(max(abs(a - b) for a, b in zip(got, colour)), 5, (name, x, y, got))
+
     def test_colours_stored_multiplied_by_the_alpha_come_back_straight(self):
         data = (DATA / "grid_alpha.heic").read_bytes()
         marked = data.replace(bytes.fromhex("4e01a50400"), bytes.fromhex("4e01a50410"))

@@ -114,6 +114,7 @@ func systemDecode(data []byte) (*image.NRGBA, bool, error) {
 	if err := loadWIC(); err != nil {
 		return nil, wicTurns, err
 	}
+	data = withProfile(data)
 	// Pinned, because Windows gets their addresses as plain numbers.
 	got := new(struct {
 		stream, decoder, frame, rgba *comObject

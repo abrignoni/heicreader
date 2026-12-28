@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	_ "embed"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -206,6 +207,74 @@ func isMultiplied(auxC []byte) bool {
 		}
 	}
 	return false
+}
+
+// displayP3 is a small colour profile. See withProfile.
+//
+//go:embed profile.icc
+var displayP3 []byte
+
+// withProfile returns a copy of the file whose colour boxes hold a Display P3 profile. Windows
+// guesses from the profile how the colours of a picture stored in one piece were packed: for
+// Display P3 it takes the matrix nearly every HEIC uses (BT.601). Without a profile, or with an
+// sRGB one, it takes BT.709 whatever the file states. The profile has to have every tag the
+// format requires, "chad" included. The pixels keep the values the file stores either way.
+//
+// The new meta box goes at the end and the old one is marked as unused, so the picture data
+// stays where the item list says. A file that states another matrix is returned as it is.
+func withProfile(data []byte) []byte {
+	top, _ := boxes(data)
+	meta := find(top, "meta")
+	if len(meta) < 4 {
+		return data
+	}
+	parts, err := boxes(meta[4:])
+	if err != nil {
+		return data
+	}
+	body, found := append([]byte{}, meta[:4]...), false
+	for _, part := range parts {
+		if part.typ == "iprp" {
+			lists, _ := boxes(part.body)
+			part.body = nil
+			for _, list := range lists {
+				if list.typ == "ipco" {
+					props, _ := boxes(list.body)
+					list.body = nil
+					for _, p := range props {
+						if p.typ == "colr" {
+							if len(p.body) >= 10 && string(p.body[:4]) == "nclx" {
+								if m := binary.BigEndian.Uint16(p.body[8:]); m != 2 && m != 5 && m != 6 {
+									return data
+								}
+							}
+							p.body, found = append([]byte("prof"), displayP3...), true
+						}
+						list.body = p.appendTo(list.body)
+					}
+				}
+				part.body = list.appendTo(part.body)
+			}
+		}
+		body = part.appendTo(body)
+	}
+	at := cap(data) - cap(meta) - 4
+	if !found || string(data[at:at+4]) != "meta" {
+		return data
+	}
+	out := append(make([]byte, 0, len(data)+len(body)+8), data...)
+	copy(out[at:], "free")
+	out = box{"meta", body}.appendTo(out)
+	// Data after the last box, or a last box without a size, would hide the new one.
+	if top, err := boxes(out); err != nil || find(top, "meta") == nil {
+		return data
+	}
+	return out
+}
+
+func (x box) appendTo(b []byte) []byte {
+	b = binary.BigEndian.AppendUint32(b, uint32(8+len(x.body)))
+	return append(append(b, x.typ...), x.body...)
 }
 
 // checkExtents fails when an item's data lies outside the file.

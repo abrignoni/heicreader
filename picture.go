@@ -86,6 +86,10 @@ func decode(data []byte) (*image.NRGBA, error) {
 	if err != nil {
 		var missing, here *noDecoderError
 		if errors.Is(err, errMemory) || !errors.As(probe(), &missing) {
+			// Seen once on Windows: a sound file refused right after the helper started. Ask twice.
+			if img, again := systemPicture(data, c); again == nil {
+				return img, nil
+			}
 			if errors.As(err, &here) {
 				err = fmt.Errorf("the system decoder does not take this file: %s", here.detail)
 			}

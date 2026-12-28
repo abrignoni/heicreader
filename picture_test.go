@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"image"
@@ -171,5 +172,35 @@ func TestAnItemListOfNothingEnds(t *testing.T) {
 	}
 	if err := checkExtents(iloc, 1<<20, 0); err == nil {
 		t.Error("accepted")
+	}
+}
+
+func TestAProfileIsAddedOnlyWhenTheMatrixAllowsIt(t *testing.T) {
+	for _, name := range []string{"plain.heic", "orientation.heic", "grid_alpha.heic"} {
+		data := fixture(t, name)
+		out := withProfile(data)
+		if bytes.Equal(out, data) || !bytes.Contains(out, displayP3) {
+			t.Fatalf("%s: no profile", name)
+		}
+		before, err := readContainer(data)
+		after, err2 := readContainer(out)
+		if err != nil || err2 != nil || len(before.turns) != len(after.turns) || before.hasAlpha != after.hasAlpha {
+			t.Errorf("%s: %+v, %v and %+v, %v", name, before, err, after, err2)
+		}
+		other := append([]byte{}, data...)
+		for at := 0; ; {
+			i := bytes.Index(other[at:], []byte("colrnclx"))
+			if i < 0 {
+				break
+			}
+			at += i + 8
+			other[at+5] = 1 // BT.709
+		}
+		if !bytes.Equal(withProfile(other), other) {
+			t.Errorf("%s: a file that states BT.709 was changed", name)
+		}
+		if tail := append(append([]byte{}, data...), "tail"...); !bytes.Equal(withProfile(tail), tail) {
+			t.Errorf("%s: a file with data after its boxes was changed", name)
+		}
 	}
 }

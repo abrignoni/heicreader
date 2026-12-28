@@ -12,6 +12,3 @@ permissive licence: none is the GPL or the LGPL.
 The helper has no HEVC decoder in it. It asks the operating system: ImageIO on macOS, the
 Windows Imaging Component on Windows, and on Linux the libheif the computer has installed.
 None of those are shipped here.
-
-HEVC is covered by patents held by several patent pools and by companies outside them.
-These licences cover copyright only. They give no rights under those patents.

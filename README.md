@@ -66,34 +66,43 @@ average per colour, out of 255.
   orientation, transparency and Exif were the same on all 57. Colours differed by at most 1.41.
   In a run of iLEAPP over two public images, one more picture in 295 differed clearly: its colours
   are stored multiplied by its transparency. 0.1.0 showed its soft edges too dark, 0.2.0 does not.
-- On Windows 11 with HEVC Video Extensions 2.5.48: six made-up files. Size and transparency were
-  the same. Colours differed by 1.3 on the four with a colour profile, and by 7 and 10 on the
-  two without one, where Windows makes its own choice.
-- On Ubuntu 24.04 with libheif: the same six files. Size and transparency were the same. Colours
+- On Windows 11 (ARM) with HEVC Video Extensions 2.5.48: made-up files only. Size and
+  transparency were the same. Colours differed by at most 1.4, with and without a colour profile.
+- On Ubuntu 24.04 with libheif: made-up files only. Size and transparency were the same. Colours
   differed by at most 1.9.
 
-Rotation, mirroring, crop and 10 bits per colour are tested on macOS, Windows 11 and Ubuntu each
-time this repository changes.
+Left to itself, Windows gives a picture without a colour profile other colours than macOS and
+Linux: 5 to 8 off on average, and pure red comes out as 255, 25, 0. The helper hands Windows a copy
+in memory with a Display P3 profile, which makes it use the values the file states. Nothing is
+converted to Display P3, and the file itself is never changed.
+
+Rotation, mirroring, crop, colours and 10 bits per colour are tested on macOS, Windows 11 and
+Ubuntu each time this repository changes. Windows on x64 has not been tested with the extensions.
 
 ## Damaged files
 
 A file that ends too early is refused on every system. When bytes inside the picture data have
 changed, the computer's decoder decides, and it can return a picture that is partly wrong with
-no error. Measured by changing 1 to 512 bytes at a time:
+no error. Measured by changing 1 to 512 bytes at a time in five made-up pictures of 500x400 to
+4032x3024, two of them stored in tiles, the way iPhones store photos:
 
-| System | Damaged copies returned as a picture, with no error |
-| --- | --- |
-| macOS 27.2 | 2 of 240, on 20 real pictures stored in one piece. None on 34 stored in tiles, the way iPhones store photos. Nearly all on a made-up 200x120 one |
-| Windows 11 | 121 of 240, on 4 made-up pictures |
-| Ubuntu 24.04, libheif with libde265 | 240 of 240, on the same 4 |
+| Decoder | Damaged copies returned as a picture, with no error | How much of that picture was still right |
+| --- | --- | --- |
+| 0.1.0, on macOS | None of 60 | |
+| macOS 27.2 | None of 120, on four of the five | |
+| Windows 11 | 79 of 210 | Anything from almost nothing to 99.9% |
+| Ubuntu 24.04, libheif with libde265 | 210 of 210 | Anything from almost nothing to all of it |
 
+The same on 54 real pictures from public test images, on macOS only:
+
+| Decoder | 20 pictures in one piece, 240 damaged copies | 34 pictures in tiles, 408 damaged copies |
+| --- | --- | --- |
+| 0.1.0 | 1 wrong picture | 9 wrong pictures, 83% right or better |
+| macOS 27.2 | 1 wrong picture | 1 wrong picture |
+
+A few more copies came back unchanged, because the damaged bytes were not part of the picture.
 So a picture that looks broken may come from a damaged file, and on Linux nothing else will
-say so.
-
-## Patents
-
-HEVC is covered by patents. The licences here cover copyright only and give no rights under
-those patents.
+say so. Go back to the original file when a picture matters.
 
 ## Building
 
