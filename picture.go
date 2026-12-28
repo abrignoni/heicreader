@@ -16,6 +16,8 @@ import (
 // dropsAlpha says whether the system leaves the transparency out. It is then read as a
 // picture of its own.
 //
+// dividesAlpha says whether the system itself undoes colours stored multiplied by the alpha.
+//
 //	decode_darwin.go   ImageIO
 //	decode_windows.go  Windows Imaging Component
 //	decode_linux.go    libheif.so.1, when it is installed
@@ -82,8 +84,11 @@ func decode(data []byte) (*image.NRGBA, error) {
 	}
 	img, err := systemPicture(data, c)
 	if err != nil {
-		var missing *noDecoderError
+		var missing, here *noDecoderError
 		if errors.Is(err, errMemory) || !errors.As(probe(), &missing) {
+			if errors.As(err, &here) {
+				err = fmt.Errorf("the system decoder does not take this file: %s", here.detail)
+			}
 			return nil, err
 		}
 		return nil, missing
@@ -100,6 +105,9 @@ func systemPicture(data []byte, c container) (*image.NRGBA, error) {
 		if err := addAlpha(img, c.alpha); err != nil {
 			return nil, err
 		}
+	}
+	if c.multiplied && !dividesAlpha {
+		divideByAlpha(img)
 	}
 	// ImageIO answers a damaged file with an empty picture and no error.
 	if len(bytes.Trim(img.Pix, "\x00")) == 0 {
@@ -130,6 +138,17 @@ func addAlpha(img *image.NRGBA, file []byte) error {
 		img.Pix[i+3] = alpha.Pix[i]
 	}
 	return nil
+}
+
+// divideByAlpha gives straight colours back to a picture stored multiplied by its alpha.
+func divideByAlpha(img *image.NRGBA) {
+	for i := 0; i < len(img.Pix); i += 4 {
+		if a := int(img.Pix[i+3]); a > 0 && a < 255 {
+			for j := i; j < i+3; j++ {
+				img.Pix[j] = byte(min(255, (int(img.Pix[j])*255+a/2)/a))
+			}
+		}
+	}
 }
 
 func (t turn) apply(src *image.NRGBA) *image.NRGBA {

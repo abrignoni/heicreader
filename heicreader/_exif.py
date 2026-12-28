@@ -132,13 +132,14 @@ def read(data: bytes) -> bytes | None:
         parts = _boxes(meta[4:])
         iinf, iloc, pitm = (_first(parts, kind) for kind in (b"iinf", b"iloc", b"pitm"))
         items = _exif_items(iinf) if iinf else []
-        if pitm:
-            # Only the block that says it describes the primary picture is that picture's.
-            fields = _Fields(pitm)
-            primary = fields.uint(4 if fields.uint(4) >> 24 else 2)
-            describing = _describing(_first(parts, b"iref") or b"", primary)
-            items = [item for item in items if item in describing]
-        if not items or not iloc:
+        if not items or not iloc or not pitm:
+            return None
+        # Only the block that says it describes the primary picture is that picture's.
+        fields = _Fields(pitm)
+        primary = fields.uint(4 if fields.uint(4) >> 24 else 2)
+        describing = _describing(_first(parts, b"iref") or b"", primary)
+        items = [item for item in items if item in describing]
+        if not items:
             return None
         block = _item(iloc, items[0], data, _first(parts, b"idat") or b"")
         return _tiff(block) if block else None

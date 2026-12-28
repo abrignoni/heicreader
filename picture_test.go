@@ -55,15 +55,16 @@ func TestAFailedDecodeNamesItsReason(t *testing.T) {
 		unavailable bool
 		says        string
 	}{
-		"a computer without a decoder":  {refused, refused, "plain.heic", true, "no HEVC decoder"},
-		"a file the decoder refuses":    {nil, refused, "plain.heic", false, "refused"},
-		"no memory for the file":        {nil, errMemory, "plain.heic", false, "no memory"},
-		"no memory for either":          {errMemory, errMemory, "plain.heic", false, "no memory"},
-		"no memory for the test only":   {errMemory, refused, "plain.heic", false, "refused"},
-		"an empty picture":              {nil, nil, "plain.heic", false, "damaged"},
-		"an empty picture, with alpha":  {nil, nil, "grid_alpha.heic", false, "no picture could be read"},
-		"an empty picture, no decoder":  {refused, nil, "plain.heic", true, "no HEVC decoder"},
-		"a decoder missing by its word": {&noDecoderError{"x"}, &noDecoderError{"x"}, "plain.heic", true, "(x)"},
+		"a computer without a decoder":   {refused, refused, "plain.heic", true, "no HEVC decoder"},
+		"a file the decoder refuses":     {nil, refused, "plain.heic", false, "refused"},
+		"no memory for the file":         {nil, errMemory, "plain.heic", false, "no memory"},
+		"no memory for either":           {errMemory, errMemory, "plain.heic", false, "no memory"},
+		"no memory for the test only":    {errMemory, refused, "plain.heic", false, "refused"},
+		"an empty picture":               {nil, nil, "plain.heic", false, "damaged"},
+		"an empty picture, with alpha":   {nil, nil, "grid_alpha.heic", false, "no picture could be read"},
+		"an empty picture, no decoder":   {refused, nil, "plain.heic", true, "no HEVC decoder"},
+		"a decoder missing for one file": {nil, &noDecoderError{"x"}, "plain.heic", false, "does not take this file: x"},
+		"a decoder missing by its word":  {&noDecoderError{"x"}, &noDecoderError{"x"}, "plain.heic", true, "(x)"},
 	} {
 		using(t, answers(c.probe, c.file))
 		_, err := decode(fixture(t, c.fixture))
@@ -148,6 +149,16 @@ func TestContainer(t *testing.T) {
 			bad[i] = v
 			readContainer(bad)
 		}
+	}
+}
+
+func TestPropertiesInSeveralBoxesAreAllRead(t *testing.T) {
+	one := func(item, property byte) box {
+		return box{"ipma", []byte{0, 0, 0, 0, 0, 0, 0, 1, 0, item, 1, property}}
+	}
+	got := associations([]box{one(1, 3), {"ipco", nil}, one(1, 4), one(2, 0x85)})
+	if len(got[1]) != 2 || got[1][0] != 3 || got[1][1] != 4 || len(got[2]) != 1 || got[2][0] != 5 {
+		t.Errorf("got %v", got)
 	}
 }
 

@@ -29,7 +29,7 @@ type vImageBuffer struct {
 	rowBytes      uint
 }
 
-const dropsAlpha = false
+const dropsAlpha, dividesAlpha = false, true
 
 const (
 	alphaLast         = 3       // kCGImageAlphaLast: straight alpha after the colours
@@ -174,7 +174,8 @@ func unpack10Bit(cgImage uintptr, img *image.NRGBA) error {
 		}
 	}
 	if used == 0 {
-		clear(img.Pix) // the empty picture of a damaged file
+		// A damaged file gives this too, and nothing tells the two apart.
+		return errors.New("no picture could be read: the result is completely black")
 	}
 	return nil
 }

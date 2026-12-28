@@ -134,6 +134,22 @@ class HelperTests(unittest.TestCase):
             new = after.pixels[((1099 - x) * 700 + y) * 4 + 3]
             self.assertLessEqual(abs(old - new), 3, (x, y))
 
+    def test_colours_stored_multiplied_by_the_alpha_come_back_straight(self):
+        data = (DATA / "grid_alpha.heic").read_bytes()
+        marked = data.replace(bytes.fromhex("4e01a50400"), bytes.fromhex("4e01a50410"))
+        self.assertNotEqual(data, marked)
+        before, after = heicreader.decode(data), heicreader.decode(marked)
+        changed = 0
+        for at in range(0, len(before.pixels), 4 * 97):
+            *old, alpha = before.pixels[at:at + 4]
+            *new, same = after.pixels[at:at + 4]
+            self.assertEqual(alpha, same)
+            if alpha > 16:
+                for a, b in zip(old, new):
+                    self.assertLessEqual(abs(min(255, a * 255 / alpha) - b), 4, (at, old, alpha, new))
+                changed += old != new
+        self.assertGreater(changed, 100)
+
     def test_to_pil(self):
         try:
             import PIL  # noqa: F401  pylint: disable=import-outside-toplevel,unused-import

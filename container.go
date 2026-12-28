@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -12,6 +13,8 @@ type container struct {
 	turns    []turn // the primary item's irot and imir, in the order the file lists them
 	hasAlpha bool   // an alpha picture is attached to the primary item
 	alpha    []byte // the file again, naming the alpha picture as its primary one
+	// multiplied: the colours are stored already multiplied by the alpha
+	multiplied bool
 }
 
 type turn struct {
@@ -131,7 +134,7 @@ func readContainer(data []byte) (container, error) {
 	if err != nil {
 		return c, err
 	}
-	assoc := associations(find(iprp, "ipma"))
+	assoc := associations(iprp)
 	for _, p := range assoc[primary] {
 		if p < 1 || p > len(props) || len(props[p-1].body) < 1 {
 			continue
@@ -144,15 +147,17 @@ func readContainer(data []byte) (container, error) {
 		}
 	}
 	for _, from := range auxiliaries(find(parts, "iref"), primary) {
-		alpha := false
+		alpha, multiplied := false, false
 		for _, p := range assoc[from] {
 			if p < 1 || p > len(props) {
 				continue
 			}
-			alpha = alpha || props[p-1].typ == "auxC" && isAlpha(props[p-1].body)
+			if props[p-1].typ == "auxC" && isAlpha(props[p-1].body) {
+				alpha, multiplied = true, isMultiplied(props[p-1].body)
+			}
 		}
 		if alpha && !c.hasAlpha {
-			c.hasAlpha = true
+			c.hasAlpha, c.multiplied = true, multiplied
 			if dropsAlpha {
 				// pitmBody is a slice of data, so their capacities say where it starts.
 				at := cap(data) - cap(pitmBody) + 4
@@ -179,6 +184,28 @@ func isAlpha(auxC []byte) bool {
 		}
 	}
 	return string(urn) == "urn:mpeg:mpegB:cicp:systems:auxiliary:alpha" || string(urn) == "urn:mpeg:hevc:2015:auxid:1"
+}
+
+// isMultiplied reads the HEVC "alpha channel information" message that an alpha picture's auxC
+// can carry: the length of the list, then each message with its length in front. Its
+// alpha_channel_use_idc is 1 when the colours are already multiplied by the alpha.
+func isMultiplied(auxC []byte) bool {
+	_, list, _ := bytes.Cut(auxC[4:], []byte{0})
+	f := fields{b: list}
+	f.uint(4)
+	for len(f.b) > 0 {
+		size := f.uint(4)
+		if f.short || size > uint64(len(f.b)) {
+			return false
+		}
+		message := f.b[:size]
+		f.b = f.b[size:]
+		// A prefix SEI unit (type 39, 2 bytes), message type 165, its length, its first byte.
+		if len(message) > 4 && message[0]>>1&63 == 39 && message[2] == 165 {
+			return message[4]>>4&7 == 1
+		}
+	}
+	return false
 }
 
 // checkExtents fails when an item's data lies outside the file.
@@ -232,18 +259,24 @@ func checkExtents(iloc []byte, size, idat uint64) error {
 	return nil
 }
 
-// associations maps each item to its properties, as 1-based indexes in file order.
-func associations(ipma []byte) map[uint64][]int {
-	f := fields{b: ipma}
-	head := f.uint(4)
+// associations maps each item to its properties, as 1-based indexes in file order. They can be
+// spread over several ipma boxes.
+func associations(iprp []box) map[uint64][]int {
 	out := map[uint64][]int{}
-	for entries := f.uint(4); entries > 0 && !f.short; entries-- {
-		item := f.uint(f.wide(head>>24 > 0))
-		for n := f.uint(1); n > 0 && !f.short; n-- {
-			if head&1 != 0 {
-				out[item] = append(out[item], int(f.uint(2)&0x7fff))
-			} else {
-				out[item] = append(out[item], int(f.uint(1)&0x7f))
+	for _, x := range iprp {
+		if x.typ != "ipma" {
+			continue
+		}
+		f := fields{b: x.body}
+		head := f.uint(4)
+		for entries := f.uint(4); entries > 0 && !f.short; entries-- {
+			item := f.uint(f.wide(head>>24 > 0))
+			for n := f.uint(1); n > 0 && !f.short; n-- {
+				if head&1 != 0 {
+					out[item] = append(out[item], int(f.uint(2)&0x7fff))
+				} else {
+					out[item] = append(out[item], int(f.uint(1)&0x7f))
+				}
 			}
 		}
 	}

@@ -64,6 +64,8 @@ average per colour, out of 255.
 
 - On macOS 27.2: 54 HEIC files from four public test images and 3 made-up ones. Size,
   orientation, transparency and Exif were the same on all 57. Colours differed by at most 1.41.
+  In a run of iLEAPP over two public images, one more picture in 295 differed clearly: its colours
+  are stored multiplied by its transparency. 0.1.0 showed its soft edges too dark, 0.2.0 does not.
 - On Windows 11 with HEVC Video Extensions 2.5.48: six made-up files. Size and transparency were
   the same. Colours differed by 1.3 on the four with a colour profile, and by 7 and 10 on the
   two without one, where Windows makes its own choice.

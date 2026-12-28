@@ -13,7 +13,7 @@ import (
 
 const installHint = "Install libheif 1.x with its HEVC plugin (on Debian and Ubuntu: libheif1 and libheif-plugin-libde265)."
 
-const dropsAlpha = false
+const dropsAlpha, dividesAlpha = false, false
 
 // Values from libheif/heif.h.
 const (
