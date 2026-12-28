@@ -13,7 +13,9 @@ import (
 
 const installHint = "Install libheif 1.x with its HEVC plugin (Ubuntu 24.04, Debian 13 and newer: libheif1 and libheif-plugin-libde265. Ubuntu 22.04 and Debian 12: libheif1. Fedora: libheif-freeworld, from RPM Fusion)."
 
-const dropsAlpha, dividesAlpha = false, false
+const dropsAlpha = false
+
+func dividesAlpha() bool { return false }
 
 // Values from libheif/heif.h.
 const (

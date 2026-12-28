@@ -1,6 +1,7 @@
 package main
 
 import (
+	_ "embed"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -29,7 +30,23 @@ type vImageBuffer struct {
 	rowBytes      uint
 }
 
-const dropsAlpha, dividesAlpha = false, true
+const dropsAlpha = false
+
+// multipliedPicture is a 512x512 picture of one half transparent colour, stored multiplied by
+// its alpha. Its red is stored as 120, so it is 239 when it is straight.
+//
+//go:embed multiplied.heic
+var multipliedPicture []byte
+
+// ImageIO divides on macOS 15 and 27 and does not on macOS 13.7, and nothing says since when.
+// So it is asked with a picture, once per run and only when a file needs the answer.
+var dividesAlpha = sync.OnceValue(func() bool {
+	return isDivided(systemDecode(multipliedPicture))
+})
+
+func isDivided(img *image.NRGBA, _ bool, err error) bool {
+	return err != nil || img.NRGBAAt(256, 256).R > 180
+}
 
 const (
 	alphaLast         = 3       // kCGImageAlphaLast: straight alpha after the colours
