@@ -206,6 +206,38 @@ func TestAProfileIsAddedOnlyWhenTheMatrixAllowsIt(t *testing.T) {
 	}
 }
 
+// Files without a colour box: Windows takes BT.709 for them too, so they get one.
+func TestAFileWithoutAColourBoxGetsOne(t *testing.T) {
+	data := fixture(t, "plain.heic")
+	at := bytes.Index(data, []byte("colr"))
+	if at < 0 {
+		t.Fatal("no colour box to take away")
+	}
+	copy(data[at:], "free")
+	out := withProfile(data)
+	top, _ := boxes(out)
+	parts, _ := boxes(find(top, "meta")[4:])
+	iprp, _ := boxes(find(parts, "iprp"))
+	props, _ := boxes(find(iprp, "ipco"))
+	if len(props) == 0 || props[len(props)-1].typ != "colr" || !bytes.HasSuffix(props[len(props)-1].body, displayP3) {
+		t.Fatal("no colour box")
+	}
+	before, _ := boxes(data)
+	parts, _ = boxes(find(before, "meta")[4:])
+	old, _ := boxes(find(parts, "iprp"))
+	pitm := fields{b: find(parts, "pitm")}
+	primary := pitm.uint(pitm.wide(pitm.uint(4)>>24 > 0))
+	was, is := associations(old), associations(iprp)
+	if n := len(was[primary]); len(is[primary]) != n+1 || is[primary][n] != len(props) {
+		t.Errorf("the primary picture had %v and has %v of %d", was[primary], is[primary], len(props))
+	}
+	for item := range was {
+		if item != primary && len(was[item]) != len(is[item]) {
+			t.Errorf("item %d had %v and has %v", item, was[item], is[item])
+		}
+	}
+}
+
 // A computer that runs out of memory half way must not make whole tiles look lost.
 func TestNoMemoryIsNotALostTile(t *testing.T) {
 	data, err := os.ReadFile("tests/data/grid_alpha.heic")
