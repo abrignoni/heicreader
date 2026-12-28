@@ -29,6 +29,8 @@ type vImageBuffer struct {
 	rowBytes      uint
 }
 
+const dropsAlpha = false
+
 const (
 	alphaLast         = 3       // kCGImageAlphaLast: straight alpha after the colours
 	colorSpaceRGB     = 1       // kCGColorSpaceModelRGB

@@ -11,6 +11,8 @@ import (
 type container struct {
 	turns    []turn // the primary item's irot and imir, in the order the file lists them
 	hasAlpha bool   // an alpha picture is attached to the primary item
+	alpha    []byte // the file again, naming the alpha picture as its primary one
+	alphaOwn bool   // the alpha picture has an irot or imir of its own
 }
 
 type turn struct {
@@ -114,9 +116,11 @@ func readContainer(data []byte) (container, error) {
 	if err := checkExtents(find(parts, "iloc"), uint64(len(data)), uint64(len(find(parts, "idat")))); err != nil {
 		return c, err
 	}
-	pitm := fields{b: find(parts, "pitm")}
+	pitmBody := find(parts, "pitm")
+	pitm := fields{b: pitmBody}
 	version := pitm.uint(4) >> 24
-	primary := pitm.uint(pitm.wide(version > 0))
+	size := pitm.wide(version > 0)
+	primary := pitm.uint(size)
 	if pitm.short {
 		return c, nil
 	}
@@ -141,9 +145,24 @@ func readContainer(data []byte) (container, error) {
 		}
 	}
 	for _, from := range auxiliaries(find(parts, "iref"), primary) {
+		alpha, turned := false, false
 		for _, p := range assoc[from] {
-			if p >= 1 && p <= len(props) && props[p-1].typ == "auxC" && isAlpha(props[p-1].body) {
-				c.hasAlpha = true
+			if p < 1 || p > len(props) {
+				continue
+			}
+			alpha = alpha || props[p-1].typ == "auxC" && isAlpha(props[p-1].body)
+			turned = turned || props[p-1].typ == "irot" || props[p-1].typ == "imir"
+		}
+		if alpha && !c.hasAlpha {
+			c.hasAlpha, c.alphaOwn = true, turned
+			if dropsAlpha {
+				// pitmBody is a slice of data, so their capacities say where it starts.
+				at := cap(data) - cap(pitmBody) + 4
+				c.alpha = append([]byte{}, data...)
+				for i := size - 1; i >= 0; i-- {
+					c.alpha[at+i] = byte(from)
+					from >>= 8
+				}
 			}
 		}
 	}

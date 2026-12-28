@@ -4,6 +4,7 @@ import (
 	"bytes"
 	_ "embed"
 	"errors"
+	"fmt"
 	"image"
 )
 
@@ -11,6 +12,9 @@ import (
 // system decode the primary picture and returns it as 8-bit RGBA with straight alpha, in the
 // colour values the file stores. turned says whether the system applied the file's rotation
 // and mirroring already.
+//
+// dropsAlpha says whether the system leaves the transparency out. It is then read as a
+// picture of its own.
 //
 //	decode_darwin.go   ImageIO
 //	decode_windows.go  Windows Imaging Component
@@ -92,6 +96,11 @@ func systemPicture(data []byte, c container) (*image.NRGBA, error) {
 	if err != nil {
 		return nil, err
 	}
+	if c.alpha != nil {
+		if err := addAlpha(img, c, turned); err != nil {
+			return nil, err
+		}
+	}
 	// ImageIO answers a damaged file with an empty picture and no error.
 	if len(bytes.Trim(img.Pix, "\x00")) == 0 {
 		if c.hasAlpha {
@@ -105,6 +114,26 @@ func systemPicture(data []byte, c container) (*image.NRGBA, error) {
 		}
 	}
 	return img, nil
+}
+
+// addAlpha reads the alpha picture and puts it in img.
+func addAlpha(img *image.NRGBA, c container, turned bool) error {
+	alpha, _, err := decodeWith(c.alpha)
+	if err != nil {
+		return fmt.Errorf("the transparency could not be read: %w", err)
+	}
+	if turned && !c.alphaOwn {
+		for _, t := range c.turns {
+			alpha = t.apply(alpha)
+		}
+	}
+	if alpha.Rect != img.Rect {
+		return errors.New("the transparency could not be read: it is not the size of the picture")
+	}
+	for i := 0; i < len(img.Pix); i += 4 {
+		img.Pix[i+3] = alpha.Pix[i]
+	}
+	return nil
 }
 
 func (t turn) apply(src *image.NRGBA) *image.NRGBA {

@@ -101,8 +101,13 @@ var loadWIC = sync.OnceValue(func() error {
 	return nil
 })
 
-// wicTurns says whether Windows applies the file's rotation and mirroring by itself.
-const wicTurns = true
+// Measured with HEIF Image Extension 1.2.70 and HEVC Video Extension 2.5.48: Windows applies
+// the file's crop, rotation and mirroring by itself, its frame 0 is the primary picture, and
+// it leaves the transparency out.
+const (
+	wicTurns   = true
+	dropsAlpha = true
+)
 
 func systemDecode(data []byte) (*image.NRGBA, bool, error) {
 	if err := loadWIC(); err != nil {

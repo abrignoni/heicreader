@@ -124,6 +124,16 @@ class HelperTests(unittest.TestCase):
                 middle = [(min(axis) + max(axis)) / 2 for axis in zip(*reds)]
                 self.assertLessEqual(max(abs(a - b) for a, b in zip(middle, red)), 2, middle)
 
+    def test_the_transparency_turns_with_its_picture(self):
+        data = (DATA / "grid_alpha.heic").read_bytes()
+        before = heicreader.decode(data)
+        after = heicreader.decode(ask_for(data, rotate(1)))
+        self.assertEqual((after.mode, after.width, after.height), ("RGBA", 700, 1100))
+        for x, y in ((10, 350), (150, 20), (550, 350), (1090, 690)):
+            old = before.pixels[(y * 1100 + x) * 4 + 3]
+            new = after.pixels[((1099 - x) * 700 + y) * 4 + 3]
+            self.assertLessEqual(abs(old - new), 3, (x, y))
+
     def test_to_pil(self):
         try:
             import PIL  # noqa: F401  pylint: disable=import-outside-toplevel,unused-import

@@ -13,6 +13,8 @@ import (
 
 const installHint = "Install libheif 1.x with its HEVC plugin (on Debian and Ubuntu: libheif1 and libheif-plugin-libde265)."
 
+const dropsAlpha = false
+
 // Values from libheif/heif.h.
 const (
 	heifHEVC            = 1  // heif_compression_HEVC
