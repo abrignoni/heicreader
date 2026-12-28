@@ -7,22 +7,54 @@ tests/data holds three synthetic images, made for these tests:
   grid_alpha.heic   1100x700, alpha stored as a grid of its own, the way macOS writes it:
                     opaque inside an ellipse, transparent outside, half transparent in
                     the first 40 columns (saved by sips)
+  transparent.heic  200x120 and fully transparent, a real picture that decodes to nothing
 Build the helper first: python tools/build_wheels.py --local
+
+The helper uses the decoder of the computer. HEICREADER_EXPECT=decoder or =none says which
+answer this computer has to give, so that a skipped test cannot pass for a tested one.
 """
+import os
 import pathlib
+import struct
 import sys
 import unittest
 from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 import heicreader  # noqa: E402  pylint: disable=wrong-import-position
+from turned import ask_for, crop, mirror, rotate  # noqa: E402  pylint: disable=wrong-import-position
 
 DATA = ROOT / "tests" / "data"
 
 
-@unittest.skipUnless(heicreader.available(), "build the helper first: python tools/build_wheels.py --local")
+HELPER = heicreader.binary_path() is not None
+DECODER = heicreader.available()
+EXPECT = os.environ.get("HEICREADER_EXPECT")
+
+
+class ThisComputerTests(unittest.TestCase):
+
+    @unittest.skipUnless(EXPECT, "HEICREADER_EXPECT is not set")
+    def test_this_computer_is_what_it_should_be(self):
+        self.assertIn(EXPECT, ("decoder", "none"))
+        self.assertTrue(HELPER)
+        self.assertEqual(DECODER, EXPECT == "decoder")
+
+    @unittest.skipIf(DECODER or not HELPER, "this computer has a decoder, or no helper is built")
+    def test_without_a_decoder_a_good_file_raises_unavailable_and_exif_still_reads(self):
+        with self.assertRaises(heicreader.Unavailable) as caught:
+            heicreader.decode(DATA / "plain.heic")
+        self.assertIn("no HEVC decoder", str(caught.exception))
+        self.assertIsNotNone(heicreader.raw_exif(DATA / "orientation.heic"))
+        # What is wrong with the file is still said.
+        with self.assertRaises(heicreader.HeicReaderError) as caught:
+            heicreader.decode((DATA / "plain.heic").read_bytes()[:-10])
+        self.assertNotIsInstance(caught.exception, heicreader.Unavailable)
+
+
+@unittest.skipUnless(DECODER, "this computer has no HEVC decoder, or no helper is built")
 class HelperTests(unittest.TestCase):
 
     def test_a_plain_image_decodes_to_rgb_with_its_colours(self):
@@ -65,8 +97,28 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(tags.get(274), 6)
         self.assertEqual(tags.get(271), "heicreader test")
 
-    def test_an_image_without_exif_gives_none(self):
-        self.assertIsNone(heicreader.raw_exif(DATA / "plain.heic"))
+    def test_a_crop_a_rotation_and_a_mirroring_are_applied_once_and_in_order(self):
+        data = (DATA / "plain.heic").read_bytes()
+        # For each request: the size, and where the middle of the red block ends up.
+        for wanted, size, red in (
+                ((), (200, 120), (35, 20)),
+                ((rotate(1),), (120, 200), (20, 164)),
+                ((rotate(2),), (200, 120), (164, 99)),
+                ((rotate(3),), (120, 200), (99, 35)),
+                ((mirror(0),), (200, 120), (35, 99)),
+                ((mirror(1),), (200, 120), (164, 20)),
+                ((rotate(1), mirror(0)), (120, 200), (20, 35)),
+                ((rotate(1), mirror(1)), (120, 200), (99, 164)),
+                ((crop(100, 60, -30, -20),), (100, 60), (15, 10)),
+                ((crop(100, 60, -30, -20), rotate(1)), (60, 100), (10, 84))):
+            with self.subTest(wanted=wanted):
+                decoded = heicreader.decode(ask_for(data, *wanted))
+                self.assertEqual((decoded.width, decoded.height), size)
+                reds = [(i // 3 % size[0], i // 3 // size[0]) for i in range(0, len(decoded.pixels), 3)
+                        if decoded.pixels[i] > 200 and decoded.pixels[i + 1] < 60 and decoded.pixels[i + 2] < 60]
+                self.assertTrue(reds)
+                middle = [(min(axis) + max(axis)) / 2 for axis in zip(*reds)]
+                self.assertLessEqual(max(abs(a - b) for a, b in zip(middle, red)), 2, middle)
 
     def test_to_pil(self):
         try:
@@ -78,10 +130,20 @@ class HelperTests(unittest.TestCase):
 
     def test_damaged_input_raises_and_the_helper_keeps_working(self):
         data = (DATA / "plain.heic").read_bytes()
-        for bad in (data[:200], b"not an image at all", b""):
-            with self.assertRaises(heicreader.HeicReaderError):
+        for bad in (data[:200], data[:-10], b"not an image at all", b""):
+            with self.assertRaises(heicreader.HeicReaderError) as caught:
                 heicreader.decode(bad)
+            self.assertNotIsInstance(caught.exception, heicreader.Unavailable)
         self.assertEqual(heicreader.decode(DATA / "plain.heic").width, 200)
+
+    def test_a_fully_transparent_picture_is_not_called_damaged(self):
+        try:
+            decoded = heicreader.decode(DATA / "transparent.heic")
+        except heicreader.HeicReaderError as ex:
+            self.assertIn("no picture could be read", str(ex))
+            self.assertNotIn("damaged", str(ex))
+        else:
+            self.assertEqual(set(decoded.pixels[3::4]), {0})
 
     def test_a_timeout_kills_the_helper_and_the_next_call_starts_a_new_one(self):
         # A stand-in helper that never answers, so the timeout is what ends the request.
@@ -104,7 +166,91 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(heicreader.decode(DATA / "plain.heic").height, 120)
 
 
+def _box(kind, body):
+    return struct.pack(">I", 8 + len(body)) + kind + body
+
+
+def _heif(block, *, items=(2,), describes=1, extents=None):
+    """A made-up file with an Exif item: primary picture 1, Exif items as named."""
+    ftyp = _box(b"ftyp", b"heic\0\0\0\0heic")
+    infe = b"".join(_box(b"infe", struct.pack(">IHH4s", 2 << 24, i, 0, b"Exif") + b"\0") for i in items)
+
+    def meta(at):
+        places = extents(at) if extents else [(at, len(block))]
+        iloc = struct.pack(">IBBH", 0, 0x44, 0, len(items))
+        for i in items:
+            iloc += struct.pack(">HHH", i, 0, len(places)) + b"".join(struct.pack(">II", *p) for p in places)
+        return _box(b"meta", bytes(4) + _box(b"pitm", struct.pack(">IH", 0, 1))
+                    + _box(b"iinf", struct.pack(">IH", 0, len(items)) + infe) + _box(b"iloc", iloc)
+                    + _box(b"iref", bytes(4) + _box(b"cdsc", struct.pack(">HHH", items[-1], 1, describes))))
+    start = len(ftyp) + len(meta(0)) + 8
+    return ftyp + meta(start) + _box(b"mdat", block)
+
+
+class ExifTests(unittest.TestCase):
+    TIFF = b"II*\x00\x08\0\0\0\0\0"
+
+    def test_no_helper_is_needed(self):
+        with mock.patch.object(heicreader, "binary_path", return_value=None):
+            exif = heicreader.raw_exif(DATA / "orientation.heic")
+            self.assertTrue(exif.startswith((b"MM\x00*", b"II*\x00")), exif[:4])
+            self.assertIsNone(heicreader.raw_exif(DATA / "plain.heic"))
+
+    def test_the_offset_in_front_is_followed_and_a_wrong_one_is_not_trusted(self):
+        for front in (bytes(4), b"\0\0\0\6Exif\0\0", b"\xff\xff\xff\xffExif\0\0", b"\0\0\0\1"):
+            self.assertEqual(heicreader.raw_exif(_heif(front + self.TIFF)), self.TIFF, front)
+
+    def test_a_block_that_describes_another_picture_is_not_returned(self):
+        self.assertIsNone(heicreader.raw_exif(_heif(bytes(4) + self.TIFF, describes=7)))
+        self.assertEqual(heicreader.raw_exif(_heif(bytes(4) + self.TIFF, items=(2, 3))), self.TIFF)
+
+    def test_a_block_in_two_pieces_is_joined(self):
+        block = bytes(4) + self.TIFF
+        data = _heif(block, extents=lambda at: [(at, 6), (at + 6, len(block) - 6)])
+        self.assertEqual(heicreader.raw_exif(data), self.TIFF)
+
+    def test_a_place_outside_the_file_gives_no_exif(self):
+        block = bytes(4) + self.TIFF
+        for places in ([(0xFFFFFFF0, 14)], [(0, 0xFFFFFFFF)], [(0, 150)] * 60000):
+            self.assertIsNone(heicreader.raw_exif(_heif(block, extents=lambda at, p=places: p)))
+
+    def test_an_item_list_of_nothing_ends(self):
+        good = _heif(bytes(4) + self.TIFF)
+        start = good.index(b"iloc") - 4
+        size = struct.unpack_from(">I", good, start)[0]
+        iloc = _box(b"iloc", struct.pack(">IHH", 0, 0, 65535) + struct.pack(">HHH", 9, 0, 65535) * 65535)
+        meta = good.index(b"meta") - 4
+        data = bytearray(good[:start] + iloc + good[start + size:])
+        struct.pack_into(">I", data, meta, struct.unpack_from(">I", good, meta)[0] - size + len(iloc))
+        self.assertIsNone(heicreader.raw_exif(bytes(data)))
+
+    def test_any_changed_byte_or_cut_gives_an_answer_never_an_exception(self):
+        for data in (_heif(bytes(4) + self.TIFF), (DATA / "orientation.heic").read_bytes()):
+            for at in range(min(len(data), 1200)):
+                self.assertLessEqual(len(heicreader.raw_exif(data[:at]) or b""), len(data))
+                for value in (0, 1, 0x7F, 0xFF):
+                    changed = data[:at] + bytes([value]) + data[at + 1:]
+                    self.assertLessEqual(len(heicreader.raw_exif(changed) or b""), len(data))
+
+
 class NoHelperTests(unittest.TestCase):
+
+    def test_a_helper_that_does_not_start_is_unavailable(self):
+        helper = heicreader._Helper()  # pylint: disable=protected-access
+        with mock.patch.object(helper, "_command", return_value=[str(ROOT / "no-such-program")]):
+            with self.assertRaises(heicreader.Unavailable) as caught:
+                helper.request("probe", b"", 5)
+        self.assertNotIn(str(ROOT), str(caught.exception))
+
+    def test_a_frozen_linux_program_hands_the_helper_the_library_path_of_the_system(self):
+        environment = heicreader._environment  # pylint: disable=protected-access
+        with mock.patch.object(sys, "platform", "linux"), \
+                mock.patch.dict(os.environ, {"LD_LIBRARY_PATH": "/app"}, clear=True):
+            self.assertEqual(environment(), {"LD_LIBRARY_PATH": "/app"})
+            with mock.patch.object(sys, "frozen", True, create=True):
+                self.assertEqual(environment(), {})
+                os.environ["LD_LIBRARY_PATH_ORIG"] = "/own"
+                self.assertEqual(environment(), {"LD_LIBRARY_PATH": "/own"})
 
     def test_no_binary_raises_unavailable(self):
         helper = heicreader._Helper()  # pylint: disable=protected-access

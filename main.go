@@ -1,15 +1,16 @@
-// heicreader reads HEIC and HEIF images with a pure-Go HEVC decoder and hands the
-// pixels and the Exif block to whoever asked for them.
+// heicreader reads HEIC and HEIF images with the decoder of the operating system and hands
+// the pixels to whoever asked for them. It has no HEVC decoder of its own.
 //
 //	heicreader version
 //	heicreader convert IN OUT      OUT ending in .jpg/.jpeg (quality 90) or .png
-//	heicreader exif IN OUT         the raw Exif TIFF block, as stored
+//	heicreader probe               says whether this computer can decode HEVC
 //	heicreader serve               the protocol the Python package speaks, on stdin/stdout
 //
-// serve reads one request at a time: a JSON line {"op": "decode"|"exif"|"version",
+// serve reads one request at a time: a JSON line {"op": "decode"|"probe"|"version",
 // "len": N} followed by N bytes of file data. It answers with a JSON line
-// {"ok": true|false, "error": "...", "w": W, "h": H, "mode": "RGB"|"RGBA", "len": M}
-// followed by M bytes: 8-bit pixels, row by row, for decode, or the Exif block for exif.
+// {"ok": true|false, "error": "...", "unavailable": true, "w": W, "h": H,
+// "mode": "RGB"|"RGBA", "len": M} followed by M bytes: 8-bit pixels, row by row, for decode.
+// "unavailable" means the computer has no HEVC decoder, so the file is not the reason.
 // A decode applies the file's clean aperture, rotation and mirroring.
 package main
 
@@ -20,14 +21,11 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/draw"
 	"image/jpeg"
 	"image/png"
 	"io"
 	"os"
 	"strings"
-
-	"github.com/gen2brain/h265/heic"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -35,6 +33,16 @@ var version = "dev"
 
 // maxInput bounds one request's file data. A HEIC far larger than this is not a photo.
 const maxInput = 1 << 30
+
+// maxPixels bounds one picture, at 4 bytes a pixel.
+const maxPixels = 1 << 28
+
+func checkSize(w, h uint64) (int, int, error) {
+	if w == 0 || h == 0 || w > maxPixels || h > maxPixels || w*h > maxPixels {
+		return 0, 0, fmt.Errorf("the picture size %d x %d is out of range", w, h)
+	}
+	return int(w), int(h), nil
+}
 
 func main() {
 	if len(os.Args) < 2 {
@@ -53,18 +61,16 @@ func main() {
 			usage()
 		}
 		exitOn(convert(os.Args[2], os.Args[3]))
-	case "exif":
-		if len(os.Args) != 4 {
-			usage()
-		}
-		exitOn(writeExif(os.Args[2], os.Args[3]))
+	case "probe":
+		exitOn(probe())
+		fmt.Println("this computer can decode HEVC")
 	default:
 		usage()
 	}
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: heicreader version | convert IN OUT | exif IN OUT | serve")
+	fmt.Fprintln(os.Stderr, "usage: heicreader version | convert IN OUT | probe | serve")
 	os.Exit(2)
 }
 
@@ -75,39 +81,9 @@ func exitOn(err error) {
 	}
 }
 
-// decode reads an image, turning a decoder panic on damaged input into an error.
-func decode(data []byte) (img image.Image, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			img, err = nil, fmt.Errorf("decoder failed: %v", r)
-		}
-	}()
-	return heic.Decode(bytes.NewReader(data), heic.Options{AutoRotate: true})
-}
-
-// rawExif returns the stored Exif block, or nil when the file has none.
-func rawExif(data []byte) (b []byte, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			b, err = nil, fmt.Errorf("exif reader failed: %v", r)
-		}
-	}()
-	b, err = heic.RawExif(bytes.NewReader(data))
-	if errors.Is(err, heic.ErrNoExif) {
-		return nil, nil
-	}
-	return b, err
-}
-
 // pixels returns 8-bit samples row by row: RGB when every pixel is opaque, RGBA otherwise.
-func pixels(img image.Image) (string, []byte) {
-	b := img.Bounds()
-	n, ok := img.(*image.NRGBA)
-	if !ok {
-		n = image.NewNRGBA(b)
-		draw.Draw(n, b, img, b.Min, draw.Src)
-	}
-	w, h := b.Dx(), b.Dy()
+func pixels(n *image.NRGBA) (string, []byte) {
+	w, h := n.Rect.Dx(), n.Rect.Dy()
 	if !n.Opaque() {
 		out := make([]byte, 0, w*h*4)
 		for y := 0; y < h; y++ {
@@ -133,12 +109,13 @@ type request struct {
 }
 
 type response struct {
-	OK    bool   `json:"ok"`
-	Error string `json:"error,omitempty"`
-	W     int    `json:"w,omitempty"`
-	H     int    `json:"h,omitempty"`
-	Mode  string `json:"mode,omitempty"`
-	Len   int    `json:"len"`
+	OK          bool   `json:"ok"`
+	Error       string `json:"error,omitempty"`
+	Unavailable bool   `json:"unavailable,omitempty"`
+	W           int    `json:"w,omitempty"`
+	H           int    `json:"h,omitempty"`
+	Mode        string `json:"mode,omitempty"`
+	Len         int    `json:"len"`
 }
 
 func serve(stdin io.Reader, stdout io.Writer) error {
@@ -178,6 +155,11 @@ func serve(stdin io.Reader, stdout io.Writer) error {
 	}
 }
 
+func failed(err error) response {
+	var none *noDecoderError
+	return response{Error: err.Error(), Unavailable: errors.As(err, &none)}
+}
+
 func handle(op string, data []byte) (response, []byte) {
 	switch op {
 	case "version":
@@ -185,16 +167,15 @@ func handle(op string, data []byte) (response, []byte) {
 	case "decode":
 		img, err := decode(data)
 		if err != nil {
-			return response{Error: err.Error()}, nil
+			return failed(err), nil
 		}
 		mode, body := pixels(img)
 		return response{OK: true, W: img.Bounds().Dx(), H: img.Bounds().Dy(), Mode: mode}, body
-	case "exif":
-		b, err := rawExif(data)
-		if err != nil {
-			return response{Error: err.Error()}, nil
+	case "probe":
+		if err := probe(); err != nil {
+			return failed(err), nil
 		}
-		return response{OK: true}, b
+		return response{OK: true}, nil
 	}
 	return response{Error: "unknown op " + op}, nil
 }
@@ -228,19 +209,4 @@ func convert(in, outPath string) error {
 		err = cerr
 	}
 	return err
-}
-
-func writeExif(in, outPath string) error {
-	data, err := os.ReadFile(in)
-	if err != nil {
-		return err
-	}
-	b, err := rawExif(data)
-	if err != nil {
-		return err
-	}
-	if b == nil {
-		return errors.New("no Exif block")
-	}
-	return os.WriteFile(outPath, b, 0o644)
 }

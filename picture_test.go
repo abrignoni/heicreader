@@ -1,0 +1,164 @@
+package main
+
+import (
+	"encoding/binary"
+	"errors"
+	"image"
+	"image/color"
+	"strings"
+	"testing"
+)
+
+// using puts a stand-in for the system decoder in place for one test.
+func using(t *testing.T, f func([]byte) (*image.NRGBA, bool, error)) {
+	t.Helper()
+	before := decodeWith
+	decodeWith, probeResult = f, nil
+	t.Cleanup(func() { decodeWith, probeResult = before, nil })
+}
+
+func isProbe(data []byte) bool { return len(data) == len(probePicture) }
+
+func goodProbe() *image.NRGBA {
+	img := image.NewNRGBA(image.Rect(0, 0, 1024, 1024))
+	for y := 0; y < 1024; y++ {
+		for x := 0; x < 1024; x++ {
+			c := color.NRGBA{0, 0, 255, 255}
+			if x >= 256 && x < 768 && y >= 256 && y < 768 {
+				c = color.NRGBA{255, 0, 0, 255}
+			}
+			img.SetNRGBA(x, y, c)
+		}
+	}
+	return img
+}
+
+// answers stands in for a decoder that reads the test picture as probe says and every other
+// file as file says.
+func answers(probe, file error) func([]byte) (*image.NRGBA, bool, error) {
+	return func(data []byte) (*image.NRGBA, bool, error) {
+		if isProbe(data) {
+			if probe != nil {
+				return nil, true, probe
+			}
+			return goodProbe(), true, nil
+		}
+		return image.NewNRGBA(image.Rect(0, 0, 2, 2)), true, file
+	}
+}
+
+func TestAFailedDecodeNamesItsReason(t *testing.T) {
+	refused := errors.New("refused")
+	for name, c := range map[string]struct {
+		probe, file error
+		fixture     string
+		unavailable bool
+		says        string
+	}{
+		"a computer without a decoder":  {refused, refused, "plain.heic", true, "no HEVC decoder"},
+		"a file the decoder refuses":    {nil, refused, "plain.heic", false, "refused"},
+		"no memory for the file":        {nil, errMemory, "plain.heic", false, "no memory"},
+		"no memory for either":          {errMemory, errMemory, "plain.heic", false, "no memory"},
+		"no memory for the test only":   {errMemory, refused, "plain.heic", false, "refused"},
+		"an empty picture":              {nil, nil, "plain.heic", false, "damaged"},
+		"an empty picture, with alpha":  {nil, nil, "grid_alpha.heic", false, "no picture could be read"},
+		"an empty picture, no decoder":  {refused, nil, "plain.heic", true, "no HEVC decoder"},
+		"a decoder missing by its word": {&noDecoderError{"x"}, &noDecoderError{"x"}, "plain.heic", true, "(x)"},
+	} {
+		using(t, answers(c.probe, c.file))
+		_, err := decode(fixture(t, c.fixture))
+		if err == nil {
+			t.Errorf("%s: no error", name)
+			continue
+		}
+		if got := failed(err).Unavailable; got != c.unavailable || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: unavailable %v, %q", name, got, err)
+		}
+		if strings.Contains(err.Error(), "damaged") && c.says != "damaged" {
+			t.Errorf("%s: called damaged: %q", name, err)
+		}
+	}
+}
+
+func TestATestPictureInTheWrongColoursIsNoDecoder(t *testing.T) {
+	using(t, func([]byte) (*image.NRGBA, bool, error) {
+		img := goodProbe()
+		for i := range img.Pix {
+			img.Pix[i] = 128
+		}
+		return img, true, nil
+	})
+	if err := probe(); err == nil || !failed(err).Unavailable {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestTurns(t *testing.T) {
+	// 1 2 3
+	// 4 5 6
+	src := image.NewNRGBA(image.Rect(0, 0, 3, 2))
+	for i := 0; i < 6; i++ {
+		src.Pix[i*4] = byte(i + 1)
+	}
+	for _, c := range []struct {
+		t    turn
+		w    int
+		want string
+	}{
+		{turn{false, 0}, 3, "123456"},
+		{turn{false, 1}, 2, "362514"},
+		{turn{false, 2}, 3, "654321"},
+		{turn{false, 3}, 2, "415263"},
+		{turn{true, 0}, 3, "456123"},
+		{turn{true, 1}, 3, "321654"},
+	} {
+		got := c.t.apply(src)
+		s := ""
+		for i := 0; i < len(got.Pix); i += 4 {
+			s += string(rune('0' + got.Pix[i]))
+		}
+		if s != c.want || got.Rect.Dx() != c.w {
+			t.Errorf("%+v: %s, %d wide; want %s, %d wide", c.t, s, got.Rect.Dx(), c.want, c.w)
+		}
+	}
+}
+
+func TestContainer(t *testing.T) {
+	c, err := readContainer(fixture(t, "orientation.heic"))
+	if err != nil || len(c.turns) == 0 || c.hasAlpha {
+		t.Errorf("orientation.heic: %+v, %v", c, err)
+	}
+	if c, err = readContainer(fixture(t, "grid_alpha.heic")); err != nil || !c.hasAlpha {
+		t.Errorf("grid_alpha.heic: %+v, %v", c, err)
+	}
+	plain := fixture(t, "plain.heic")
+	if _, err = readContainer(append(append([]byte{}, plain...), "appended"...)); err != nil {
+		t.Errorf("data after the boxes: %v", err)
+	}
+	for n := 0; n < len(plain); n++ {
+		// The first box on its own is a whole file without pictures, left to the decoder.
+		if _, err := readContainer(plain[:n]); err == nil && n != int(plain[3]) {
+			t.Fatalf("cut to %d of %d bytes: accepted", n, len(plain))
+		}
+	}
+	// Any byte changed: an answer, never a crash.
+	for i := range plain {
+		for _, v := range []byte{0, 1, 0x7f, 0xff} {
+			bad := append([]byte{}, plain...)
+			bad[i] = v
+			readContainer(bad)
+		}
+	}
+}
+
+func TestAnItemListOfNothingEnds(t *testing.T) {
+	// 65535 items with 65535 pieces each, and no bytes for any piece.
+	iloc := make([]byte, 8+65535*6)
+	binary.BigEndian.PutUint16(iloc[6:], 65535)
+	for i := 8; i < len(iloc); i += 6 {
+		binary.BigEndian.PutUint16(iloc[i+4:], 65535)
+	}
+	if err := checkExtents(iloc, 1<<20, 0); err == nil {
+		t.Error("accepted")
+	}
+}

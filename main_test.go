@@ -53,11 +53,14 @@ func fixture(t *testing.T, name string) []byte {
 }
 
 func TestServeAnswersEachRequestInOrder(t *testing.T) {
+	if err := probe(); err != nil {
+		t.Skip(err)
+	}
 	plain := fixture(t, "plain.heic")
 	got := roundTrip(t,
 		[2]any{"decode", plain},
 		[2]any{"decode", plain[:100]},
-		[2]any{"exif", fixture(t, "orientation.heic")},
+		[2]any{"decode", fixture(t, "orientation.heic")},
 		[2]any{"decode", fixture(t, "grid_alpha.heic")},
 		[2]any{"nope", []byte{}},
 	)
@@ -68,7 +71,7 @@ func TestServeAnswersEachRequestInOrder(t *testing.T) {
 	}{
 		{true, 200, 120, "RGB"},
 		{false, 0, 0, ""},
-		{true, 0, 0, ""},
+		{true, 120, 200, "RGB"},
 		{true, 1100, 700, "RGBA"},
 		{false, 0, 0, ""},
 	}
@@ -80,16 +83,6 @@ func TestServeAnswersEachRequestInOrder(t *testing.T) {
 	}
 	if got[0].Len != 200*120*3 || got[3].Len != 1100*700*4 {
 		t.Errorf("pixel lengths %d and %d", got[0].Len, got[3].Len)
-	}
-	if got[2].Len == 0 {
-		t.Error("orientation.heic: no Exif returned")
-	}
-}
-
-func TestNoExifIsAnEmptyAnswer(t *testing.T) {
-	got := roundTrip(t, [2]any{"exif", fixture(t, "plain.heic")})
-	if !got[0].OK || got[0].Len != 0 {
-		t.Errorf("got %+v, want ok with no data", got[0])
 	}
 }
 

@@ -1,0 +1,259 @@
+package main
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+)
+
+// container is what the helper itself needs to know about a HEIF file. The picture data is
+// the system decoder's business.
+type container struct {
+	turns    []turn // the primary item's irot and imir, in the order the file lists them
+	hasAlpha bool   // an alpha picture is attached to the primary item
+}
+
+type turn struct {
+	mirror bool
+	value  int // irot: quarter turns anticlockwise; imir: 0 swaps top and bottom, 1 left and right
+}
+
+var errCut = errors.New("the file is damaged: it ends before the data it names")
+
+type box struct {
+	typ  string
+	body []byte
+}
+
+// boxes splits b into boxes. A box that runs past the end of b is an error, returned with
+// the boxes before it.
+func boxes(b []byte) ([]box, error) {
+	var out []box
+	for len(b) > 0 {
+		if len(b) < 8 {
+			return out, errCut
+		}
+		size, head := uint64(binary.BigEndian.Uint32(b)), uint64(8)
+		if size == 1 {
+			if len(b) < 16 {
+				return out, errCut
+			}
+			size, head = binary.BigEndian.Uint64(b[8:]), 16
+		} else if size == 0 {
+			size = uint64(len(b))
+		}
+		if size > uint64(len(b)) {
+			return out, errCut
+		}
+		if size < head {
+			return out, fmt.Errorf("the file is damaged: a %q box has size %d", b[4:8], size)
+		}
+		out = append(out, box{string(b[4:8]), b[head:size]})
+		b = b[size:]
+	}
+	return out, nil
+}
+
+func find(list []box, typ string) []byte {
+	for _, x := range list {
+		if x.typ == typ {
+			return x.body
+		}
+	}
+	return nil
+}
+
+// fields reads big-endian numbers and remembers when it ran out of bytes.
+type fields struct {
+	b     []byte
+	short bool
+}
+
+func (f *fields) uint(size int) uint64 {
+	if size > len(f.b) {
+		f.b, f.short = nil, true
+		return 0
+	}
+	var v uint64
+	for _, c := range f.b[:size] {
+		v = v<<8 | uint64(c)
+	}
+	f.b = f.b[size:]
+	return v
+}
+
+func (f *fields) wide(cond bool) int {
+	if cond {
+		return 4
+	}
+	return 2
+}
+
+// readContainer checks that the file holds all the data its item list names and finds the
+// primary item's rotation, mirroring and alpha. A file without a meta box, such as an image
+// sequence, is left to the system decoder.
+func readContainer(data []byte) (container, error) {
+	var c container
+	if len(data) < 12 || string(data[4:8]) != "ftyp" {
+		return c, errors.New("not a HEIC or HEIF file")
+	}
+	// Programs append data of their own, so a broken box is not damage in itself. A file cut
+	// short is caught by checkExtents.
+	top, err := boxes(data)
+	meta := find(top, "meta")
+	if meta == nil {
+		return c, err
+	}
+	if len(meta) < 4 {
+		return c, errCut
+	}
+	parts, err := boxes(meta[4:])
+	if err != nil {
+		return c, err
+	}
+	if err := checkExtents(find(parts, "iloc"), uint64(len(data)), uint64(len(find(parts, "idat")))); err != nil {
+		return c, err
+	}
+	pitm := fields{b: find(parts, "pitm")}
+	version := pitm.uint(4) >> 24
+	primary := pitm.uint(pitm.wide(version > 0))
+	if pitm.short {
+		return c, nil
+	}
+	iprp, err := boxes(find(parts, "iprp"))
+	if err != nil {
+		return c, err
+	}
+	props, err := boxes(find(iprp, "ipco"))
+	if err != nil {
+		return c, err
+	}
+	assoc := associations(find(iprp, "ipma"))
+	for _, p := range assoc[primary] {
+		if p < 1 || p > len(props) || len(props[p-1].body) < 1 {
+			continue
+		}
+		switch v := int(props[p-1].body[0]); props[p-1].typ {
+		case "irot":
+			c.turns = append(c.turns, turn{false, v & 3})
+		case "imir":
+			c.turns = append(c.turns, turn{true, v & 1})
+		}
+	}
+	for _, from := range auxiliaries(find(parts, "iref"), primary) {
+		for _, p := range assoc[from] {
+			if p >= 1 && p <= len(props) && props[p-1].typ == "auxC" && isAlpha(props[p-1].body) {
+				c.hasAlpha = true
+			}
+		}
+	}
+	return c, nil
+}
+
+func isAlpha(auxC []byte) bool {
+	if len(auxC) < 4 {
+		return false
+	}
+	urn := auxC[4:]
+	for i, ch := range urn {
+		if ch == 0 {
+			urn = urn[:i]
+			break
+		}
+	}
+	return string(urn) == "urn:mpeg:mpegB:cicp:systems:auxiliary:alpha" || string(urn) == "urn:mpeg:hevc:2015:auxid:1"
+}
+
+// checkExtents fails when an item's data lies outside the file.
+func checkExtents(iloc []byte, size, idat uint64) error {
+	if iloc == nil {
+		return nil
+	}
+	f := fields{b: iloc}
+	version := f.uint(4) >> 24
+	sizes := f.uint(2)
+	offsetSize, lengthSize, baseSize, indexSize := int(sizes>>12), int(sizes>>8&15), int(sizes>>4&15), int(sizes&15)
+	if version == 0 {
+		indexSize = 0
+	}
+	for _, n := range []int{offsetSize, lengthSize, baseSize, indexSize} {
+		if n > 8 {
+			return errors.New("the file is damaged: its item list has an unknown field size")
+		}
+	}
+	if offsetSize+lengthSize == 0 {
+		return errors.New("the file is damaged: its item list has no offsets and no lengths")
+	}
+	for items := f.uint(f.wide(version > 1)); items > 0 && !f.short; items-- {
+		f.uint(f.wide(version > 1))
+		method := uint64(0)
+		if version > 0 {
+			method = f.uint(2) & 15
+		}
+		reference := f.uint(2) // 0 means this file
+		base := f.uint(baseSize)
+		for extents := f.uint(2); extents > 0 && !f.short; extents-- {
+			f.uint(indexSize)
+			offset, length := f.uint(offsetSize), f.uint(lengthSize)
+			limit := size
+			if method == 1 {
+				limit = idat
+			} else if method != 0 {
+				continue
+			}
+			if reference != 0 || f.short {
+				continue
+			}
+			if base > limit || offset > limit-base || length > limit-base-offset {
+				return errCut
+			}
+		}
+	}
+	if f.short {
+		return errCut
+	}
+	return nil
+}
+
+// associations maps each item to its properties, as 1-based indexes in file order.
+func associations(ipma []byte) map[uint64][]int {
+	f := fields{b: ipma}
+	head := f.uint(4)
+	out := map[uint64][]int{}
+	for entries := f.uint(4); entries > 0 && !f.short; entries-- {
+		item := f.uint(f.wide(head>>24 > 0))
+		for n := f.uint(1); n > 0 && !f.short; n-- {
+			if head&1 != 0 {
+				out[item] = append(out[item], int(f.uint(2)&0x7fff))
+			} else {
+				out[item] = append(out[item], int(f.uint(1)&0x7f))
+			}
+		}
+	}
+	return out
+}
+
+// auxiliaries lists the items that say they are auxiliary pictures of item.
+func auxiliaries(iref []byte, item uint64) []uint64 {
+	if len(iref) < 4 {
+		return nil
+	}
+	list, err := boxes(iref[4:])
+	if err != nil {
+		return nil
+	}
+	var out []uint64
+	for _, x := range list {
+		if x.typ != "auxl" {
+			continue
+		}
+		f := fields{b: x.body}
+		from := f.uint(f.wide(iref[0] > 0))
+		for n := f.uint(2); n > 0 && !f.short; n-- {
+			if f.uint(f.wide(iref[0] > 0)) == item && !f.short {
+				out = append(out, from)
+			}
+		}
+	}
+	return out
+}
