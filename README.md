@@ -59,19 +59,34 @@ machine from the releases page, or list them in a requirements file with platfor
 
 ## What it was checked against
 
-Version 0.2.0 on macOS 27.2 was compared with 0.1.0, which had a decoder of its own, on 54 HEIC
-files from four public test images and 3 made-up ones. Size, orientation, transparency and
-Exif were the same on all 57. Colours differed by at most 1.41 out of 255 on average per
-picture. None of the 57 has 10 bits per colour.
+Version 0.2.0 was compared with 0.1.0, which had a decoder of its own. The differences are the
+average per colour, out of 255.
+
+- On macOS 27.2: 54 HEIC files from four public test images and 3 made-up ones. Size,
+  orientation, transparency and Exif were the same on all 57. Colours differed by at most 1.41.
+- On Windows 11 with HEVC Video Extensions 2.5.48: six made-up files. Size and transparency were
+  the same. Colours differed by 1.3 on the four with a colour profile, and by 7 and 10 on the
+  two without one, where Windows makes its own choice.
+- On Ubuntu 24.04 with libheif: the same six files. Size and transparency were the same. Colours
+  differed by at most 1.9.
+
+Rotation, mirroring, crop and 10 bits per colour are tested on macOS, Windows 11 and Ubuntu each
+time this repository changes.
 
 ## Damaged files
 
-A file that ends too early is refused on every system. Changed bytes inside the picture data are
-another matter, because the computer's decoder decides:
+A file that ends too early is refused on every system. When bytes inside the picture data have
+changed, the computer's decoder decides, and it can return a picture that is partly wrong with
+no error. Measured by changing 1 to 512 bytes at a time:
 
-- On macOS a damaged picture stored in tiles, the way iPhones store photos, is refused.
-- On macOS a damaged picture stored in one piece can come back partly wrong with no error.
-  macOS gives no sign of it.
+| System | Damaged copies returned as a picture, with no error |
+| --- | --- |
+| macOS 27.2 | 2 of 240, on 20 real pictures stored in one piece. None on 34 stored in tiles, the way iPhones store photos. Nearly all on a made-up 200x120 one |
+| Windows 11 | 121 of 240, on 4 made-up pictures |
+| Ubuntu 24.04, libheif with libde265 | 240 of 240, on the same 4 |
+
+So a picture that looks broken may come from a damaged file, and on Linux nothing else will
+say so.
 
 ## Patents
 
