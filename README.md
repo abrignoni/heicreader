@@ -90,10 +90,14 @@ and Linux: 5 to 8 off on average, and pure red comes out as 255, 25, 0. The help
 copy in memory with a Display P3 profile, which makes it use the values the file states. Nothing is
 converted to Display P3, and the file itself is never changed.
 
+On macOS a HEIC whose colours are stored multiplied by its transparency is a case of its own: macOS 15
+and 27 give the straight colours back, macOS 13.7.8 does not. The helper asks the system with a small
+picture and does it itself where needed.
+
 Rotation, mirroring, crop, colours and 10 bits per colour are tested on macOS, Windows 11 and
 Ubuntu each time this repository changes. The helper for x64 gave the same pictures on
-Windows 11 on ARM, which runs it emulated: two of them differ, by at most 1. It has not been tested
-on an x64 computer with the extensions.
+Windows 11 on ARM, which runs it emulated: two of them differ, by at most 1. The tests also pass on
+an x64 computer with Windows 11, HEVC Video Extensions 2.5.55 and HEIF Image Extensions 1.2.70.
 
 ## Damaged files
 
@@ -109,7 +113,11 @@ picture that is partly wrong with no error. Measured by changing 1 to 512 bytes 
 | Windows 11 | 79 of 210 | Anything from almost nothing to 99.9% |
 | Ubuntu 24.04, libheif with libde265 | 210 of 210 | Anything from almost nothing to all of it |
 
-The same on 54 real pictures from public test images, on macOS only:
+These numbers hold for the versions they were measured on. macOS 13.7.8 on an Intel Mac returned a
+picture with 600 zeroed bytes as whole, with no error and 27,053 of its 770,000 pixels wrong. macOS
+27.2.1 refuses the same file.
+
+The same on 54 real pictures from public test images, on macOS 27.2 only:
 
 | Decoder | 20 pictures in one piece, 240 damaged copies | 34 pictures in tiles, 408 damaged copies |
 | --- | --- | --- |

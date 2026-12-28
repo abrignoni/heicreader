@@ -16,7 +16,7 @@ import (
 // dropsAlpha says whether the system leaves the transparency out. It is then read as a
 // picture of its own.
 //
-// dividesAlpha says whether the system itself undoes colours stored multiplied by the alpha.
+// dividesAlpha() says whether the system itself undoes colours stored multiplied by the alpha.
 //
 //	decode_darwin.go   ImageIO
 //	decode_windows.go  Windows Imaging Component
@@ -110,7 +110,7 @@ func systemPicture(data []byte, c container) (*image.NRGBA, error) {
 			return nil, err
 		}
 	}
-	if c.multiplied && !dividesAlpha {
+	if c.multiplied && !dividesAlpha() {
 		divideByAlpha(img)
 	}
 	// ImageIO answers a damaged file with an empty picture and no error.

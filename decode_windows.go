@@ -105,10 +105,11 @@ var loadWIC = sync.OnceValue(func() error {
 // the file's crop, rotation and mirroring by itself, its frame 0 is the primary picture, and
 // it leaves the transparency out.
 const (
-	wicTurns     = true
-	dropsAlpha   = true
-	dividesAlpha = false
+	wicTurns   = true
+	dropsAlpha = true
 )
+
+func dividesAlpha() bool { return false }
 
 func systemDecode(data []byte) (*image.NRGBA, bool, error) {
 	if err := loadWIC(); err != nil {
