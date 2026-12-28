@@ -232,6 +232,17 @@ class HelperTests(unittest.TestCase):
                 heicreader.readable_part(bad)
             self.assertNotIsInstance(caught.exception, heicreader.Unavailable)
 
+    def test_only_a_file_that_ends_too_early_is_called_cut_short(self):
+        data = (DATA / "plain.heic").read_bytes()
+        for cut in (data[:200], data[:-10]):
+            with self.assertRaises(heicreader.CutShort):
+                heicreader.decode(cut)
+        for other in (b"not an image at all", b"", data[:-200] + bytes(200)):
+            try:
+                heicreader.decode(other)
+            except heicreader.HeicReaderError as ex:
+                self.assertNotIsInstance(ex, heicreader.CutShort)
+
     def test_a_fully_transparent_picture_is_not_called_damaged(self):
         try:
             decoded = heicreader.decode(DATA / "transparent.heic")
