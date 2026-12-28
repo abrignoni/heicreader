@@ -220,6 +220,8 @@ var displayP3 []byte
 // sRGB one, it takes BT.709 whatever the file states. The profile has to have every tag the
 // format requires, "chad" included. The pixels keep the values the file stores either way.
 //
+// A file without a colour box gets one, because Windows takes BT.709 for it too.
+//
 // The new meta box goes at the end and the old one is marked as unused, so the picture data
 // stays where the item list says. A file that states another matrix is returned as it is.
 func withProfile(data []byte) []byte {
@@ -236,6 +238,9 @@ func withProfile(data []byte) []byte {
 	for _, part := range parts {
 		if part.typ == "iprp" {
 			lists, _ := boxes(part.body)
+			if props, _ := boxes(find(lists, "ipco")); find(props, "colr") == nil {
+				lists = withColourBox(lists, len(props)+1, find(parts, "pitm"))
+			}
 			part.body = nil
 			for _, list := range lists {
 				if list.typ == "ipco" {
@@ -268,6 +273,55 @@ func withProfile(data []byte) []byte {
 	// Data after the last box, or a last box without a size, would hide the new one.
 	if top, err := boxes(out); err != nil || find(top, "meta") == nil {
 		return data
+	}
+	return out
+}
+
+// withColourBox returns the property lists with an empty colour box added, as property number
+// index, which belongs to the primary picture. A list it cannot add to is left as it is.
+func withColourBox(lists []box, index int, pitm []byte) []box {
+	p := fields{b: pitm}
+	primary := p.uint(p.wide(p.uint(4)>>24 > 0))
+	out, added := append([]box{}, lists...), false
+	for i, x := range out {
+		if x.typ != "ipma" || p.short || added {
+			continue
+		}
+		f := fields{b: x.body}
+		head := f.uint(4)
+		one := 1 + int(head&1) // bytes for each property number
+		for entries := f.uint(4); entries > 0 && !f.short; entries-- {
+			item := f.uint(f.wide(head>>24 > 0))
+			at := len(x.body) - len(f.b)
+			count := int(f.uint(1))
+			end := at + 1 + count*one
+			if f.short || end > len(x.body) {
+				return lists
+			}
+			f.b = x.body[end:]
+			if item != primary {
+				continue
+			}
+			if count == 255 || index > 127 {
+				return lists
+			}
+			body := append([]byte{}, x.body[:end]...)
+			body[at]++
+			if one == 2 {
+				body = append(body, 0)
+			}
+			body = append(body, byte(index))
+			out[i].body, added = append(body, x.body[end:]...), true
+			break
+		}
+	}
+	if !added {
+		return lists
+	}
+	for i, x := range out {
+		if x.typ == "ipco" {
+			out[i].body = box{"colr", nil}.appendTo(append([]byte{}, x.body...))
+		}
 	}
 	return out
 }

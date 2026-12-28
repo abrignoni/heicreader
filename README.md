@@ -76,16 +76,22 @@ average per colour, out of 255.
   are stored multiplied by its transparency. 0.1.0 showed its soft edges too dark, 0.2.0 does not.
 - On Windows 11 (ARM) with HEVC Video Extensions 2.5.48: made-up files only. Size and
   transparency were the same. Colours differed by at most 1.4, with and without a colour profile.
+- On Windows 11 (ARM) with HEVC Video Extensions 2.5.55, against 0.2.0 on macOS: 142 HEIC files
+  from 14 public test images. Windows refuses two of them, 5x10 pixels with 12 bits per colour.
+  Size and transparency were the same on the other 140. Colours differed by at most 1.9, apart
+  from three small pictures whose crop starts at half a pixel (3.4 to 5.2).
 - On Ubuntu 24.04 with libheif: made-up files only. Size and transparency were the same. Colours
   differed by at most 1.9.
 
-Left to itself, Windows gives a picture without a colour profile other colours than macOS and
-Linux: 5 to 8 off on average, and pure red comes out as 255, 25, 0. The helper hands Windows a copy
-in memory with a Display P3 profile, which makes it use the values the file states. Nothing is
+Left to itself, Windows gives a one-piece picture without a colour profile other colours than macOS
+and Linux: 5 to 8 off on average, and pure red comes out as 255, 25, 0. The helper hands Windows a
+copy in memory with a Display P3 profile, which makes it use the values the file states. Nothing is
 converted to Display P3, and the file itself is never changed.
 
 Rotation, mirroring, crop, colours and 10 bits per colour are tested on macOS, Windows 11 and
-Ubuntu each time this repository changes. Windows on x64 has not been tested with the extensions.
+Ubuntu each time this repository changes. The helper for x64 gave the same pictures on
+Windows 11 on ARM, which runs it emulated: two of them differ, by at most 1. It has not been tested
+on an x64 computer with the extensions.
 
 ## Damaged files
 
