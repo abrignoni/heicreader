@@ -18,7 +18,9 @@ import os
 import pathlib
 import struct
 import sys
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -265,6 +267,13 @@ class HelperTests(unittest.TestCase):
         self.assertEqual((answer["w"], len(body)), (200, 200 * 120 * 3))
         helper.close()
 
+    def test_pictures_read_at_the_same_time_are_not_mixed_up(self):
+        names = ["plain.heic", "orientation.heic", "grid_alpha.heic", "ten_bit.heic"]
+        alone = {name: heicreader.decode(DATA / name) for name in names}
+        with ThreadPoolExecutor(8) as pool:
+            for name, got in zip(names * 10, pool.map(lambda n: heicreader.decode(DATA / n), names * 10)):
+                self.assertEqual(got, alone[name], name)
+
     def test_the_helper_reports_a_version(self):
         self.assertTrue(heicreader.helper_version())
 
@@ -338,6 +347,41 @@ class ExifTests(unittest.TestCase):
                 for value in (0, 1, 0x7F, 0xFF):
                     changed = data[:at] + bytes([value]) + data[at + 1:]
                     self.assertLessEqual(len(heicreader.raw_exif(changed) or b""), len(data))
+
+
+class SideBySideTests(unittest.TestCase):
+
+    def test_as_many_requests_as_helpers_run_at_once_and_the_next_one_waits(self):
+        inside, most, lock, meet = [], [0], threading.Lock(), threading.Barrier(3)
+
+        def request(helper, *_args):
+            with lock:
+                inside.append(helper)
+                most[0] = max(most[0], len(inside))
+                self.assertEqual(len(set(inside)), len(inside))
+            meet.wait(30)       # passes only when three requests are here at the same time
+            with lock:
+                inside.remove(helper)
+
+        with mock.patch.object(heicreader._Helper, "request", request):  # pylint: disable=protected-access
+            helpers = heicreader._Helpers(3)  # pylint: disable=protected-access
+            with ThreadPoolExecutor(9) as pool:
+                list(pool.map(lambda _n: helpers.request("decode", b"", 1), range(9)))
+        self.assertEqual(most, [3])
+
+    def test_one_caller_uses_one_helper_and_an_error_gives_it_back(self):
+        used = []
+
+        def request(helper, *_args):
+            used.append(helper)
+            raise heicreader.HeicReaderError("no")
+
+        with mock.patch.object(heicreader._Helper, "request", request):  # pylint: disable=protected-access
+            helpers = heicreader._Helpers(4)  # pylint: disable=protected-access
+            for _ in range(9):
+                with self.assertRaises(heicreader.HeicReaderError):
+                    helpers.request("decode", b"", 1)
+        self.assertEqual((len(used), len(set(used))), (9, 1))
 
 
 class NoHelperTests(unittest.TestCase):

@@ -4,7 +4,7 @@ The helper is a small Go program that asks the operating system to decode the pi
 ImageIO on macOS, the Windows Imaging Component on Windows, and libheif on Linux when it is
 installed. It has no HEVC decoder of its own, so on a computer without one decode() raises
 Unavailable. It is started once and kept running, so reading many images costs one process
-start, not one per image.
+start, not one per image. Threads that read at the same time get a helper each, up to four.
 
     import heicreader
     image = heicreader.to_pil('IMG_0001.HEIC')          # a Pillow image, or raises
@@ -22,6 +22,7 @@ import atexit
 import errno
 import json
 import os
+import queue
 import subprocess
 import sys
 import threading
@@ -231,7 +232,29 @@ class _Helper:
             return answer, body
 
 
-_helper = _Helper()
+class _Helpers:
+    """Helpers side by side. One is started only when a request finds the others at work."""
+
+    def __init__(self, most: int):
+        self._all = [_Helper() for _ in range(most)]
+        self._idle = queue.LifoQueue()      # the one used last comes first, so one caller keeps one
+        for helper in self._all:
+            self._idle.put(helper)
+
+    def request(self, op: str, data: bytes, timeout: float) -> tuple[dict, bytes]:
+        helper = self._idle.get()
+        try:
+            return helper.request(op, data, timeout)
+        finally:
+            self._idle.put(helper)
+
+    def close(self):
+        for helper in self._all:
+            helper.close()
+
+
+# More than four gained almost nothing where it was measured, and each holds a whole picture.
+_helper = _Helpers(min(4, os.cpu_count() or 1))
 atexit.register(_helper.close)
 
 
@@ -284,7 +307,7 @@ def helper_version(timeout: float = 30.0) -> str:
 
 
 def close() -> None:
-    """Stop the helper. The next call starts a new one."""
+    """Stop the helpers. The next call starts a new one."""
     _helper.close()
 
 
