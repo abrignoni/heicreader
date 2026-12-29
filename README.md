@@ -47,7 +47,8 @@ one either, the error is `heicreader.Unavailable` and says what to install. Othe
 `heicreader.HeicReaderError`, and the file is the reason.
 
 The helper starts on the first call and stays running, so reading a thousand images costs one
-program start. A damaged file raises `heicreader.HeicReaderError` and the next call carries on.
+program start. Threads that read at the same time get a helper each, up to four (fewer on a computer
+with fewer cores); more callers than that wait. A damaged file raises `heicreader.HeicReaderError` and the next call carries on.
 A decode that takes longer than its `timeout` (120 seconds by default) stops the helper and
 raises; the next call starts a new one.
 
