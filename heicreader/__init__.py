@@ -31,7 +31,7 @@ from typing import NamedTuple, Union
 
 from heicreader import _exif
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 Source = Union[str, bytes, bytearray, memoryview, os.PathLike]
 
